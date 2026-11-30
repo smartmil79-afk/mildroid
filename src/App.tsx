@@ -5,7 +5,7 @@ import {
   ListChecks, Moon, RefreshCw, Settings, ShieldCheck, Smartphone, Sun,
   Usb, CircleHelp, CheckCircle2, History, Download, Trash2, FileJson, Upload
 } from 'lucide-react';
-import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings } from './services/deviceService';
+import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings, disableAndroidUserPackage, restoreAndroidUserPackage } from './services/deviceService';
 import type { AndroidDevice, DeviceScan, AppInventory, DeviceHealth } from './types';
 import { classifyInstalledApps } from './services/debloatService';
 import type { DebloatRecommendation } from './services/debloatService';
@@ -34,6 +34,8 @@ function App() {
   const refreshInFlightRef = useRef(false);
   const [deviceNotice, setDeviceNotice] = useState('');
   const previousConnectedRef = useRef<Set<string>>(new Set());
+  const [disabledPackages, setDisabledPackages] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('mifask-disabled-packages') || '[]') as string[]; } catch { return []; } });
+  const [packageOperationBusy, setPackageOperationBusy] = useState('');
   const [reviewedPackages, setReviewedPackages] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('mifask-reviewed-packages') || '[]') as string[]; } catch { return []; } });
   const [scan, setScan] = useState<DeviceScan | null>(null);
   const [busy, setBusy] = useState(false);
@@ -59,6 +61,7 @@ function App() {
 
   useEffect(() => { localStorage.setItem('mifask-activity', JSON.stringify(activity.slice(0, 100))); }, [activity]);
   useEffect(() => { localStorage.setItem('mifask-reviewed-packages', JSON.stringify(reviewedPackages)); }, [reviewedPackages]);
+  useEffect(() => { localStorage.setItem('mifask-disabled-packages', JSON.stringify(disabledPackages)); }, [disabledPackages]);
   const recordActivity = useCallback((action: string, detail: string, status: ActivityEntry['status'] = 'success') => {
     setActivity(previous => [{ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, timestamp: Date.now(), action, detail, status }, ...previous].slice(0, 100));
   }, []);
@@ -219,6 +222,28 @@ function App() {
     catch (e) { setError(`App inventory failed: ${String(e)}`); }
     finally { setAppsBusy(false); }
   }, [selectedDevice, recordActivity]);
+
+  const changePackageState = useCallback(async (packageName: string, restore: boolean) => {
+    if (!selectedDevice) { setError('Connect an authorised Android device first.'); return; }
+    const prompt = restore
+      ? `Re-enable ${packageName} on ${selectedDevice.model || 'this device'}? This only restores the app's enabled state; it does not restore deleted app data.`
+      : `Temporarily disable ${packageName} on ${selectedDevice.model || 'this device'}? The app may stop working until restored. This is reversible, but app data is not backed up by this action.`;
+    if (!window.confirm(prompt)) return;
+    setPackageOperationBusy(packageName); setError('');
+    try {
+      const result = restore
+        ? await restoreAndroidUserPackage(selectedDevice.serial, packageName)
+        : await disableAndroidUserPackage(selectedDevice.serial, packageName);
+      if (!result.verified) throw new Error('Android package state could not be verified.');
+      setDisabledPackages(previous => restore ? previous.filter(name => name !== packageName) : [...new Set([...previous, packageName])]);
+      recordActivity(restore ? 'App restored' : 'App disabled', `${packageName} on ${selectedDevice.model || selectedDevice.serial}; verified state: ${result.resultingState}`);
+      await loadApps();
+    } catch (e) {
+      setError(`Package operation failed: ${String(e)}`);
+      recordActivity('Package operation blocked or failed', `${packageName}: ${String(e)}`, 'warning');
+    } finally { setPackageOperationBusy(''); }
+  }, [selectedDevice, recordActivity, loadApps]);
+
 
   const allApps = inventory?.apps ?? [];
   const matchedDebloat = debloatResults.filter(item => item.source === 'UAD-ng');
@@ -507,7 +532,12 @@ function App() {
                     {userApps.length === 0 ? <p className="inventory-footnote">Run an app inventory scan to create a review queue.</p> : <div className="review-app-list">
                       {userApps.map(app => <div className="review-app-row" key={app.packageName}>
                         <div><b>{app.packageName}</b><small>{app.installer ? `Installer: ${app.installer}` : 'Installer not reported'} · {app.versionCode ? `Version ${app.versionCode}` : 'Version unavailable'}</small></div>
-                        <label><input type="checkbox" checked={reviewedPackages.includes(app.packageName)} onChange={e => setReviewedPackages(previous => e.target.checked ? [...previous, app.packageName] : previous.filter(name => name !== app.packageName))}/> Reviewed</label>
+                        <div className="review-app-actions">
+                          <label><input type="checkbox" checked={reviewedPackages.includes(app.packageName)} onChange={e => setReviewedPackages(previous => e.target.checked ? [...previous, app.packageName] : previous.filter(name => name !== app.packageName))}/> Reviewed</label>
+                          {disabledPackages.includes(app.packageName)
+                            ? <button className="subtle-button" disabled={packageOperationBusy === app.packageName} onClick={() => void changePackageState(app.packageName, true)}>{packageOperationBusy === app.packageName ? 'Restoring…' : 'Restore app'}</button>
+                            : <button className="subtle-button" disabled={packageOperationBusy === app.packageName} onClick={() => void changePackageState(app.packageName, false)}>{packageOperationBusy === app.packageName ? 'Disabling…' : 'Disable temporarily'}</button>}
+                        </div>
                       </div>)}
                     </div>}
                     <p className="inventory-footnote">A user-app label does not mean an app is unnecessary. Check its purpose and dependencies in Android Settings before deciding what to keep. System packages are not placed in this queue.</p>
