@@ -24,6 +24,7 @@ describe('UAD database validation', () => {
   it('rejects malformed names, arrays, and unknown risk labels', () => {
     expect(isValidUadDatabase({ 'not a package': { description: 'x', removal: 'Recommended' } })).toBe(false);
     expect(isValidUadDatabase({ 'com.example.app': { description: 'x', removal: 'Magic' } })).toBe(false);
+    expect(isValidUadDatabase({ 'com.example.app': { description: 'x', removal: 'Recommended', dependencies: [42] } })).toBe(false);
     expect(isValidUadDatabase([])).toBe(false);
   });
 });
