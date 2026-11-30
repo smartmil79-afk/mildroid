@@ -27,7 +27,6 @@ fn get_android_device_health(serial: String) -> Result<DeviceHealth, String> {
     get_device_health(&serial)
 }
 
-
 #[tauri::command]
 fn disable_android_user_package(serial: String, package_name: String, confirmed: bool) -> Result<PackageOperation, String> {
     disable_user_package(&serial, &package_name, confirmed)
@@ -37,7 +36,8 @@ fn disable_android_user_package(serial: String, package_name: String, confirmed:
 fn restore_android_user_package(serial: String, package_name: String, confirmed: bool) -> Result<PackageOperation, String> {
     restore_user_package(&serial, &package_name, confirmed)
 }
-\n#[cfg_attr(mobile, tauri::mobile_entry_point)]
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -45,7 +45,9 @@ pub fn run() {
             list_android_devices,
             list_installed_android_apps,
             get_android_device_health,
-            open_android_app_settings
+            open_android_app_settings,
+            disable_android_user_package,
+            restore_android_user_package
         ])
         .run(tauri::generate_context!())
         .expect("error while running MIFASK Android Cleaner");
