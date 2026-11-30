@@ -31,6 +31,7 @@ function App() {
   const [adbPath, setAdbPath] = useState(() => localStorage.getItem('mifask-adb-path') || '');
   const [adbPathMessage, setAdbPathMessage] = useState('');
   const [devices, setDevices] = useState<AndroidDevice[]>([]);
+  const refreshInFlightRef = useRef(false);
   const [deviceNotice, setDeviceNotice] = useState('');
   const previousConnectedRef = useRef<Set<string>>(new Set());
   const [reviewedPackages, setReviewedPackages] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('mifask-reviewed-packages') || '[]') as string[]; } catch { return []; } });
@@ -98,6 +99,8 @@ function App() {
   }, [theme]);
 
   const refresh = useCallback(async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
     setBusy(true);
     setError('');
     try {
@@ -120,11 +123,22 @@ function App() {
       setError(String(e));
       setScan(null);
     } finally {
+      refreshInFlightRef.current = false;
       setBusy(false);
     }
   }, [recordActivity]);
 
-  useEffect(() => { void refresh(); const timer = window.setInterval(() => { void refresh(); }, 5000); return () => window.clearInterval(timer); }, [refresh]);
+  // Discover devices automatically only until the first authorised phone is found.
+  // Once connected, stop the polling timer; the user can rescan manually to detect
+  // another device or a reconnection. This avoids repeated ADB calls during app work.
+  useEffect(() => {
+    void refresh();
+    if (devices.some(device => device.state === 'device')) return;
+    const timer = window.setInterval(() => {
+      if (!refreshInFlightRef.current) void refresh();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [refresh, devices]);
   const connected = devices.filter((device) => device.state === 'device');
   const selectedDevice = connected.find((device) => device.serial === selectedSerial) ?? connected[0];
 
