@@ -124,6 +124,16 @@ fn parse_storage_health(output: &str) -> (Option<f32>, Option<f32>, Option<f32>,
     (Some(total as f32), Some(used as f32), Some(free as f32), Some(percent.clamp(0.0, 100.0)))
 }
 
+fn command_hidden(program: String) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    command
+}
+
 static ADB_PATH_OVERRIDE: std::sync::OnceLock<std::sync::Mutex<Option<String>>> = std::sync::OnceLock::new();
 
 pub fn set_adb_path(path: Option<String>) -> Result<String, String> {
@@ -173,7 +183,7 @@ fn adb_executable() -> String {
 }
 
 fn adb_for(serial: &str, args: &[&str]) -> Result<String, String> {
-    let output = Command::new(adb_executable())
+    let output = command_hidden(adb_executable())
         .args(["-s", serial, "shell"])
         .args(args)
         .output()
