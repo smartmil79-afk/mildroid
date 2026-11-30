@@ -5,7 +5,7 @@ import {
   ListChecks, Moon, RefreshCw, Settings, ShieldCheck, Smartphone, Sun,
   Usb, CircleHelp, CheckCircle2, History, Download, Trash2, FileJson, Upload
 } from 'lucide-react';
-import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings } from './services/deviceService';
+import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings, disableAndroidUserPackage, restoreAndroidUserPackage } from './services/deviceService';
 import type { AndroidDevice, DeviceScan, AppInventory, DeviceHealth } from './types';
 import { classifyInstalledApps } from './services/debloatService';
 import type { DebloatRecommendation } from './services/debloatService';
@@ -31,8 +31,11 @@ function App() {
   const [adbPath, setAdbPath] = useState(() => localStorage.getItem('mifask-adb-path') || '');
   const [adbPathMessage, setAdbPathMessage] = useState('');
   const [devices, setDevices] = useState<AndroidDevice[]>([]);
+  const refreshInFlightRef = useRef(false);
   const [deviceNotice, setDeviceNotice] = useState('');
   const previousConnectedRef = useRef<Set<string>>(new Set());
+  const [disabledPackages, setDisabledPackages] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('mifask-disabled-packages') || '[]') as string[]; } catch { return []; } });
+  const [packageOperationBusy, setPackageOperationBusy] = useState('');
   const [reviewedPackages, setReviewedPackages] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('mifask-reviewed-packages') || '[]') as string[]; } catch { return []; } });
   const [scan, setScan] = useState<DeviceScan | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,6 +61,7 @@ function App() {
 
   useEffect(() => { localStorage.setItem('mifask-activity', JSON.stringify(activity.slice(0, 100))); }, [activity]);
   useEffect(() => { localStorage.setItem('mifask-reviewed-packages', JSON.stringify(reviewedPackages)); }, [reviewedPackages]);
+  useEffect(() => { localStorage.setItem('mifask-disabled-packages', JSON.stringify(disabledPackages)); }, [disabledPackages]);
   const recordActivity = useCallback((action: string, detail: string, status: ActivityEntry['status'] = 'success') => {
     setActivity(previous => [{ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, timestamp: Date.now(), action, detail, status }, ...previous].slice(0, 100));
   }, []);
@@ -72,6 +76,25 @@ function App() {
     recordActivity('Settings backup', 'Exported local preferences and activity history');
     setBackupMessage('Backup file created. It contains app preferences and activity history only.');
   }, [theme, activity, recordActivity]);
+  const exportDeviceSnapshot = useCallback(() => {
+    if (!inventory) { setBackupMessage('Scan an Android device in App manager before creating a device snapshot.'); return; }
+    const snapshot = {
+      format: 'mifask-device-inventory-snapshot', version: 1,
+      createdAt: new Date().toISOString(),
+      device: { serial: inventory.deviceSerial, model: health?.model ?? null, manufacturer: health?.manufacturer ?? null, androidVersion: health?.androidVersion ?? null },
+      inventory: inventory.apps,
+      disabledPackages: disabledPackages.filter(name => inventory.apps.some(app => app.packageName === name)),
+      note: 'Inventory and device metadata only. This is not an APK, app-data, photo, contacts, or full-device backup.',
+    };
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a'); anchor.href = url;
+    anchor.download = `mifask-device-snapshot-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+    recordActivity('Device snapshot exported', `Saved package inventory for ${health?.model || inventory.deviceSerial}`);
+    setBackupMessage('Device inventory snapshot exported. It can help compare package state; it cannot restore deleted app data or the whole phone.');
+  }, [inventory, health, disabledPackages, recordActivity]);
+
   const importSettingsBackup = useCallback(async (file?: File) => {
     if (!file) return;
     try {
@@ -98,6 +121,8 @@ function App() {
   }, [theme]);
 
   const refresh = useCallback(async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
     setBusy(true);
     setError('');
     try {
@@ -120,11 +145,22 @@ function App() {
       setError(String(e));
       setScan(null);
     } finally {
+      refreshInFlightRef.current = false;
       setBusy(false);
     }
   }, [recordActivity]);
 
-  useEffect(() => { void refresh(); const timer = window.setInterval(() => { void refresh(); }, 5000); return () => window.clearInterval(timer); }, [refresh]);
+  // Discover devices automatically only until the first authorised phone is found.
+  // Once connected, stop the polling timer; the user can rescan manually to detect
+  // another device or a reconnection. This avoids repeated ADB calls during app work.
+  useEffect(() => {
+    void refresh();
+    if (devices.some(device => device.state === 'device')) return;
+    const timer = window.setInterval(() => {
+      if (!refreshInFlightRef.current) void refresh();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [refresh, devices]);
   const connected = devices.filter((device) => device.state === 'device');
   const selectedDevice = connected.find((device) => device.serial === selectedSerial) ?? connected[0];
 
@@ -205,6 +241,28 @@ function App() {
     catch (e) { setError(`App inventory failed: ${String(e)}`); }
     finally { setAppsBusy(false); }
   }, [selectedDevice, recordActivity]);
+
+  const changePackageState = useCallback(async (packageName: string, restore: boolean) => {
+    if (!selectedDevice) { setError('Connect an authorised Android device first.'); return; }
+    const prompt = restore
+      ? `Re-enable ${packageName} on ${selectedDevice.model || 'this device'}? This only restores the app's enabled state; it does not restore deleted app data.`
+      : `Temporarily disable ${packageName} on ${selectedDevice.model || 'this device'}? The app may stop working until restored. This is reversible, but app data is not backed up by this action.`;
+    if (!window.confirm(prompt)) return;
+    setPackageOperationBusy(packageName); setError('');
+    try {
+      const result = restore
+        ? await restoreAndroidUserPackage(selectedDevice.serial, packageName)
+        : await disableAndroidUserPackage(selectedDevice.serial, packageName);
+      if (!result.verified) throw new Error('Android package state could not be verified.');
+      setDisabledPackages(previous => restore ? previous.filter(name => name !== packageName) : [...new Set([...previous, packageName])]);
+      recordActivity(restore ? 'App restored' : 'App disabled', `${packageName} on ${selectedDevice.model || selectedDevice.serial}; verified state: ${result.resultingState}`);
+      await loadApps();
+    } catch (e) {
+      setError(`Package operation failed: ${String(e)}`);
+      recordActivity('Package operation blocked or failed', `${packageName}: ${String(e)}`, 'warning');
+    } finally { setPackageOperationBusy(''); }
+  }, [selectedDevice, recordActivity, loadApps]);
+
 
   const allApps = inventory?.apps ?? [];
   const matchedDebloat = debloatResults.filter(item => item.source === 'UAD-ng');
@@ -333,6 +391,7 @@ function App() {
               <div className="section-row"><div><h2>Local settings backup</h2><p>Protect your MIFASK app preferences and activity history.</p></div></div>
               <div className="backup-notice"><ShieldCheck size={19}/><div><b>Safe, limited backup</b><p>This feature backs up only the app theme and local activity history. It does not copy phone photos, messages, contacts, accounts, application data or system files.</p></div></div>
               <div className="backup-actions">
+                <article className="backup-card"><span className="backup-icon"><Database size={22}/></span><h3>Device inventory snapshot</h3><p>Save the current package inventory, basic device metadata and MIFASK-tracked disabled packages. This is not a full phone backup.</p><button className="primary-button" onClick={exportDeviceSnapshot} disabled={!inventory}><Download size={15}/> Export device snapshot</button></article>
                 <article className="backup-card"><span className="backup-icon"><FileJson size={22}/></span><h3>Create backup</h3><p>Download a JSON file containing your current theme preference and up to 100 recent activity records.</p><button className="primary-button" onClick={exportSettingsBackup}><Download size={15}/> Export backup</button></article>
                 <article className="backup-card"><span className="backup-icon"><Upload size={22}/></span><h3>Restore backup</h3><p>Choose a MIFASK backup file. The contents are validated and you must confirm before existing local history is replaced.</p><input ref={backupInputRef} type="file" accept="application/json,.json" hidden onChange={e => void importSettingsBackup(e.target.files?.[0])}/><button className="subtle-button" onClick={() => backupInputRef.current?.click()}><Upload size={15}/> Choose backup file</button></article>
               </div>
@@ -344,7 +403,7 @@ function App() {
           {active === 'Activity history' && (
             <section className="activity-panel">
               <div className="section-row">
-                <div><h2>Local activity history</h2><p>Recent scans and diagnostics recorded on this computer only. No device serial numbers or app lists are stored here.</p></div>
+                <div><h2>Local activity history</h2><p>Recent scans, package actions and diagnostics recorded locally on this computer.</p></div>
                 <div className="inventory-actions">
                   <button className="subtle-button" onClick={() => {
                     const rows = [['Time','Action','Details','Status'], ...activity.map(item => [new Date(item.timestamp).toISOString(), item.action, item.detail, item.status])];
@@ -493,7 +552,12 @@ function App() {
                     {userApps.length === 0 ? <p className="inventory-footnote">Run an app inventory scan to create a review queue.</p> : <div className="review-app-list">
                       {userApps.map(app => <div className="review-app-row" key={app.packageName}>
                         <div><b>{app.packageName}</b><small>{app.installer ? `Installer: ${app.installer}` : 'Installer not reported'} · {app.versionCode ? `Version ${app.versionCode}` : 'Version unavailable'}</small></div>
-                        <label><input type="checkbox" checked={reviewedPackages.includes(app.packageName)} onChange={e => setReviewedPackages(previous => e.target.checked ? [...previous, app.packageName] : previous.filter(name => name !== app.packageName))}/> Reviewed</label>
+                        <div className="review-app-actions">
+                          <label><input type="checkbox" checked={reviewedPackages.includes(app.packageName)} onChange={e => setReviewedPackages(previous => e.target.checked ? [...previous, app.packageName] : previous.filter(name => name !== app.packageName))}/> Reviewed</label>
+                          {disabledPackages.includes(app.packageName)
+                            ? <button className="subtle-button" disabled={packageOperationBusy === app.packageName} onClick={() => void changePackageState(app.packageName, true)}>{packageOperationBusy === app.packageName ? 'Restoring…' : 'Restore app'}</button>
+                            : <button className="subtle-button" disabled={packageOperationBusy === app.packageName} onClick={() => void changePackageState(app.packageName, false)}>{packageOperationBusy === app.packageName ? 'Disabling…' : 'Disable temporarily'}</button>}
+                        </div>
                       </div>)}
                     </div>}
                     <p className="inventory-footnote">A user-app label does not mean an app is unnecessary. Check its purpose and dependencies in Android Settings before deciding what to keep. System packages are not placed in this queue.</p>

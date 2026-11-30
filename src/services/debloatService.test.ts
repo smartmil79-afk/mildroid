@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { InstalledApp } from '../types';
-import { classifyUadPackages, isValidUadDatabase, type UadDatabase } from './debloatService';
+import { classifyUadPackages, decodeGitHubContentsPayload, isValidUadDatabase, type UadDatabase } from './debloatService';
 
 const app = (packageName: string): InstalledApp => ({ packageName, category: 'system' });
 
@@ -8,9 +8,23 @@ describe('UAD database validation', () => {
   it('accepts a valid package database', () => {
     expect(isValidUadDatabase({ 'com.example.app': { description: 'Example', removal: 'Recommended' } })).toBe(true);
   });
+
+  it('decodes the GitHub Contents API base64 payload as UTF-8 JSON', () => {
+    const payload = {
+      encoding: 'base64',
+      content: 'eyJjb20uZXhhbXBsZS5hcHAiOnsiZGVzY3JpcHRpb24iOiJFeGFtcGxlIiwicmVtb3ZhbCI6IlJlY29tbWVuZGVkIn19',
+    };
+    expect(decodeGitHubContentsPayload(payload)).toEqual({
+      'com.example.app': { description: 'Example', removal: 'Recommended' },
+    });
+  });
+  it('rejects malformed GitHub Contents API payloads', () => {
+    expect(() => decodeGitHubContentsPayload({ encoding: 'utf-8', content: '{}' })).toThrow();
+  });
   it('rejects malformed names, arrays, and unknown risk labels', () => {
     expect(isValidUadDatabase({ 'not a package': { description: 'x', removal: 'Recommended' } })).toBe(false);
     expect(isValidUadDatabase({ 'com.example.app': { description: 'x', removal: 'Magic' } })).toBe(false);
+    expect(isValidUadDatabase({ 'com.example.app': { description: 'x', removal: 'Recommended', dependencies: [42] } })).toBe(false);
     expect(isValidUadDatabase([])).toBe(false);
   });
 });

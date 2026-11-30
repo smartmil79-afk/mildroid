@@ -21,3 +21,14 @@ export async function scanDeviceHealth(serial: string): Promise<DeviceHealth> {
 export async function openAndroidAppSettings(serial: string, packageName: string): Promise<string> {
   return invoke<string>('open_android_app_settings', { serial, packageName });
 }
+
+export type PackageOperation = {
+  deviceSerial: string; packageName: string; action: string;
+  previousState: string; resultingState: string; timestamp: string; verified: boolean;
+};
+export async function disableAndroidUserPackage(serial: string, packageName: string): Promise<PackageOperation> {
+  return invoke<PackageOperation>('disable_android_user_package', { serial, packageName, confirmed: true });
+}
+export async function restoreAndroidUserPackage(serial: string, packageName: string): Promise<PackageOperation> {
+  return invoke<PackageOperation>('restore_android_user_package', { serial, packageName, confirmed: true });
+}

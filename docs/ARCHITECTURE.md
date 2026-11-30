@@ -18,3 +18,12 @@ MIFASK Android Cleaner is a Windows-first Tauri 2 desktop application.
 ## Security boundaries
 
 No root, bootloader unlocking, or package modification is performed in the initial foundation. The UI cannot issue arbitrary shell commands. ADB operations are allow-listed in the Rust layer.
+
+
+## Package safety review (Windows desktop)
+
+The installed-package inventory remains read-only. The desktop UI applies conservative screening labels:
+- **Protected component**: exact critical Android framework, telephony, settings, package installer, permission controller, core Google service and selected launcher package identifiers.
+- **Review manually**: every other package, including third-party and vendor packages.
+
+These labels are not a declaration that an app is safe to remove. No package is automatically disabled or uninstalled. Package changes must be implemented as a separate, explicitly confirmed workflow with verified backup/restore and post-action checks. Do not infer safety from whether an APK is under /data/app or a system partition.
