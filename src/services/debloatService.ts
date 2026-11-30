@@ -46,6 +46,7 @@ export type UadPackage = {
   removal?: string;
   dependencies?: string[];
   neededBy?: string[];
+  labels?: string[];
 };
 export type UadDatabase = Record<string, UadPackage>;
 
@@ -58,8 +59,10 @@ export function isValidUadDatabase(value: unknown): value is UadDatabase {
     typeof (item as UadPackage).description === 'string' &&
     typeof (item as UadPackage).removal === 'string' &&
     ['Recommended', 'Advanced', 'Expert', 'Unsafe', 'Unlisted'].includes(String((item as UadPackage).removal)) &&
-    (!('dependencies' in (item as object)) || Array.isArray((item as UadPackage).dependencies)) &&
-    (!('neededBy' in (item as object)) || Array.isArray((item as UadPackage).neededBy))
+    (!('list' in (item as object)) || typeof (item as UadPackage).list === 'string') &&
+    (!('dependencies' in (item as object)) || (Array.isArray((item as UadPackage).dependencies) && (item as UadPackage).dependencies!.every(value => typeof value === 'string'))) &&
+    (!('neededBy' in (item as object)) || (Array.isArray((item as UadPackage).neededBy) && (item as UadPackage).neededBy!.every(value => typeof value === 'string'))) &&
+    (!('labels' in (item as object)) || (Array.isArray((item as UadPackage).labels) && (item as UadPackage).labels!.every(value => typeof value === 'string')))
   );
 }
 
@@ -153,7 +156,7 @@ export function classifyUadPackages(apps: InstalledApp[], database: UadDatabase)
 
     const rawRemoval = String(entry.removal || 'Unlisted');
     const removal = (['Recommended', 'Advanced', 'Expert', 'Unsafe'].includes(rawRemoval) ? rawRemoval : 'Unlisted') as UadRemoval;
-    const blocked = removal === 'Unsafe' || dependencyWarnings.size > 0;
+    const blocked = removal === 'Unsafe' || removal === 'Unlisted' || dependencyWarnings.size > 0;
     return {
       packageName: app.packageName,
       description: entry.description || 'No description supplied by UAD-ng.',
