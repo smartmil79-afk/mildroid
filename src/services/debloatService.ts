@@ -12,7 +12,7 @@ const UAD_SOURCES = [
       if (file.encoding !== 'base64' || typeof file.content !== 'string') {
         throw new Error('GitHub API returned an unsupported file format.');
       }
-      const binary = atob(file.content.replace(/\\s/g, ''));
+      const binary = atob(file.content.replace(/\s/g, ''));
       const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
       return JSON.parse(new TextDecoder().decode(bytes));
     },
@@ -81,7 +81,7 @@ export function decodeGitHubContentsPayload(value: unknown): unknown {
   if (file.encoding !== 'base64' || typeof file.content !== 'string') {
     throw new Error('GitHub API returned an unsupported file format.');
   }
-  const binary = atob(file.content.replace(/\\s/g, ''));
+  const binary = atob(file.content.replace(/\s/g, ''));
   const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
   return JSON.parse(new TextDecoder().decode(bytes));
 }
