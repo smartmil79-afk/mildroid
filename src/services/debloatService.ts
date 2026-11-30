@@ -1,3 +1,5 @@
+import type { InstalledApp } from '../types';
+
 const UAD_SOURCES = [
   {
     name: 'GitHub raw',
