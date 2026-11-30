@@ -410,6 +410,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn validates_package_names_before_operations() {
+        assert!(validate_package_name("com.example.app").is_ok());
+        assert!(validate_package_name("com..example").is_err());
+        assert!(validate_package_name("not-a-package").is_err());
+    }
+
+    #[test]
+    fn protects_core_android_and_google_packages() {
+        assert!(is_protected_package("com.android.settings"));
+        assert!(is_protected_package("com.android.systemui"));
+        assert!(is_protected_package("com.google.android.gms"));
+        assert!(is_protected_package("com.android.vendor.extra"));
+        assert!(!is_protected_package("com.example.reader"));
+    }
+
+    #[test]
     fn parses_authorised_device() {
         let device = parse_device_line(
             "R58N123 device product:a54x model:SM_A546E device:a54x",
