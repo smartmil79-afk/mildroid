@@ -76,6 +76,25 @@ function App() {
     recordActivity('Settings backup', 'Exported local preferences and activity history');
     setBackupMessage('Backup file created. It contains app preferences and activity history only.');
   }, [theme, activity, recordActivity]);
+  const exportDeviceSnapshot = useCallback(() => {
+    if (!inventory) { setBackupMessage('Scan an Android device in App manager before creating a device snapshot.'); return; }
+    const snapshot = {
+      format: 'mifask-device-inventory-snapshot', version: 1,
+      createdAt: new Date().toISOString(),
+      device: { serial: inventory.deviceSerial, model: health?.model ?? null, manufacturer: health?.manufacturer ?? null, androidVersion: health?.androidVersion ?? null },
+      inventory: inventory.apps,
+      disabledPackages: disabledPackages.filter(name => inventory.apps.some(app => app.packageName === name)),
+      note: 'Inventory and device metadata only. This is not an APK, app-data, photo, contacts, or full-device backup.',
+    };
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a'); anchor.href = url;
+    anchor.download = `mifask-device-snapshot-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+    recordActivity('Device snapshot exported', `Saved package inventory for ${health?.model || inventory.deviceSerial}`);
+    setBackupMessage('Device inventory snapshot exported. It can help compare package state; it cannot restore deleted app data or the whole phone.');
+  }, [inventory, health, disabledPackages, recordActivity]);
+
   const importSettingsBackup = useCallback(async (file?: File) => {
     if (!file) return;
     try {
@@ -372,6 +391,7 @@ function App() {
               <div className="section-row"><div><h2>Local settings backup</h2><p>Protect your MIFASK app preferences and activity history.</p></div></div>
               <div className="backup-notice"><ShieldCheck size={19}/><div><b>Safe, limited backup</b><p>This feature backs up only the app theme and local activity history. It does not copy phone photos, messages, contacts, accounts, application data or system files.</p></div></div>
               <div className="backup-actions">
+                <article className="backup-card"><span className="backup-icon"><Database size={22}/></span><h3>Device inventory snapshot</h3><p>Save the current package inventory, basic device metadata and MIFASK-tracked disabled packages. This is not a full phone backup.</p><button className="primary-button" onClick={exportDeviceSnapshot} disabled={!inventory}><Download size={15}/> Export device snapshot</button></article>
                 <article className="backup-card"><span className="backup-icon"><FileJson size={22}/></span><h3>Create backup</h3><p>Download a JSON file containing your current theme preference and up to 100 recent activity records.</p><button className="primary-button" onClick={exportSettingsBackup}><Download size={15}/> Export backup</button></article>
                 <article className="backup-card"><span className="backup-icon"><Upload size={22}/></span><h3>Restore backup</h3><p>Choose a MIFASK backup file. The contents are validated and you must confirm before existing local history is replaced.</p><input ref={backupInputRef} type="file" accept="application/json,.json" hidden onChange={e => void importSettingsBackup(e.target.files?.[0])}/><button className="subtle-button" onClick={() => backupInputRef.current?.click()}><Upload size={15}/> Choose backup file</button></article>
               </div>
@@ -383,7 +403,7 @@ function App() {
           {active === 'Activity history' && (
             <section className="activity-panel">
               <div className="section-row">
-                <div><h2>Local activity history</h2><p>Recent scans and diagnostics recorded on this computer only. No device serial numbers or app lists are stored here.</p></div>
+                <div><h2>Local activity history</h2><p>Recent scans, package actions and diagnostics recorded locally on this computer.</p></div>
                 <div className="inventory-actions">
                   <button className="subtle-button" onClick={() => {
                     const rows = [['Time','Action','Details','Status'], ...activity.map(item => [new Date(item.timestamp).toISOString(), item.action, item.detail, item.status])];
