@@ -316,6 +316,95 @@ fn parse_device_line(line: &str) -> Option<AndroidDevice> {
     })
 }
 
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageOperation {
+    pub device_serial: String,
+    pub package_name: String,
+    pub action: String,
+    pub previous_state: String,
+    pub resulting_state: String,
+    pub timestamp: String,
+    pub verified: bool,
+}
+
+fn validate_package_name(package_name: &str) -> Result<(), String> {
+    if package_name.split('.').count() < 2 || !package_name.split('.').all(|part| {
+        !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    }) {
+        return Err("Invalid Android package name.".into());
+    }
+    Ok(())
+}
+
+// A conservative deny-list is applied in addition to requiring a live user-app inventory match.
+fn is_protected_package(package_name: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "com.android.settings", "com.android.systemui", "com.android.phone",
+        "com.android.server.telecom", "com.android.packageinstaller",
+        "com.google.android.packageinstaller", "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller", "com.android.providers.settings",
+        "com.android.providers.telephony", "com.android.providers.contacts",
+        "com.android.providers.media", "com.android.shell", "com.android.adb",
+        "com.google.android.gms", "com.google.android.gsf",
+    ];
+    EXACT.contains(&package_name)
+        || package_name.starts_with("com.android.")
+        || package_name.starts_with("com.google.android.")
+        || package_name.starts_with("android.")
+}
+
+fn run_package_state(serial: &str, package_name: &str, enable: bool) -> Result<PackageOperation, String> {
+    if serial.trim().is_empty() { return Err("A connected device is required.".into()); }
+    validate_package_name(package_name)?;
+    if is_protected_package(package_name) {
+        return Err("This package is protected by MIFASK and cannot be changed.".into());
+    }
+    let inventory = list_installed_apps(serial)?;
+    let app = inventory.apps.iter().find(|item| item.package_name == package_name)
+        .ok_or_else(|| "Package is not present in the current device inventory.".to_string())?;
+    if app.category != "user" {
+        return Err("Only user-category apps can be considered. System and unknown packages are blocked.".into());
+    }
+    let before = adb_for(serial, &["pm", "list", "packages", "-d"])?;
+    let was_disabled = before.lines().any(|line| line.trim() == format!("package:{package_name}"));
+    if enable && !was_disabled {
+        return Err("Package is not currently disabled; no restore action is needed.".into());
+    }
+    if !enable && was_disabled {
+        return Err("Package is already disabled.".into());
+    }
+    let action = if enable { "restore" } else { "disable" };
+    let command = if enable { "enable" } else { "disable-user" };
+    let output = adb_for(serial, &["pm", command, "--user", "0", package_name])?;
+    if output.to_ascii_lowercase().contains("unknown") || output.to_ascii_lowercase().contains("error") {
+        return Err(format!("Android did not confirm the package operation: {}", output.trim()));
+    }
+    let after = adb_for(serial, &["pm", "list", "packages", "-d"])?;
+    let is_disabled = after.lines().any(|line| line.trim() == format!("package:{package_name}"));
+    let verified = if enable { !is_disabled } else { is_disabled };
+    if !verified {
+        return Err("The command returned, but the resulting package state could not be verified. Re-scan before trying again.".into());
+    }
+    Ok(PackageOperation {
+        device_serial: serial.to_string(), package_name: package_name.to_string(),
+        action: action.into(), previous_state: if was_disabled { "disabled" } else { "enabled" }.into(),
+        resulting_state: if is_disabled { "disabled" } else { "enabled" }.into(),
+        timestamp: chrono_free_timestamp(), verified,
+    })
+}
+
+pub fn disable_user_package(serial: &str, package_name: &str, confirmation: bool) -> Result<PackageOperation, String> {
+    if !confirmation { return Err("Explicit user confirmation is required.".into()); }
+    run_package_state(serial, package_name, false)
+}
+
+pub fn restore_user_package(serial: &str, package_name: &str, confirmation: bool) -> Result<PackageOperation, String> {
+    if !confirmation { return Err("Explicit user confirmation is required.".into()); }
+    run_package_state(serial, package_name, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
