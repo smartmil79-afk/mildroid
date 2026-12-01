@@ -23,6 +23,7 @@ const nav = [
   { label: 'Diagnostics & reports', icon: FileJson },
   { label: 'Activity history', icon: Clock3 },
   { label: 'Settings', icon: Settings },
+  { label: 'Privacy & permissions', icon: ShieldCheck },
 ];
 
 function App() {
@@ -78,6 +79,18 @@ function App() {
   useEffect(() => { localStorage.setItem('mifask-activity', JSON.stringify(activity.slice(0, 100))); }, [activity]);
   useEffect(() => { localStorage.setItem('mifask-reviewed-packages', JSON.stringify(reviewedPackages)); }, [reviewedPackages]);
   useEffect(() => { localStorage.setItem('mifask-disabled-packages', JSON.stringify(disabledPackages)); }, [disabledPackages]);
+  const clearLocalPrivacyData = useCallback(() => {
+    const confirmed = window.confirm('Delete MIFASK local history, saved preferences, cached UAD data, backup history and package tracking records from this application? This cannot delete backup files already exported to your computer. The app will reload after clearing.');
+    if (!confirmed) return;
+    const keys = [
+      'mifask-theme', 'mifask-adb-path', 'mifask-disabled-packages',
+      'mifask-reviewed-packages', 'mifask-activity', 'mifask-backup-history',
+      'mifask-backup-retention', 'mifask-uad-list-cache-v1', 'mifask-uad-list-cache-time-v1'
+    ];
+    keys.forEach(key => localStorage.removeItem(key));
+    window.location.reload();
+  }, []);
+
   const recordActivity = useCallback((action: string, detail: string, status: ActivityEntry['status'] = 'success') => {
     setActivity(previous => [{ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, timestamp: Date.now(), action, detail, status }, ...previous].slice(0, 100));
   }, []);
@@ -756,6 +769,24 @@ function App() {
           )}
 
           {active === 'Settings' && <section className="backup-panel"><h2>Android Debug Bridge (ADB)</h2><p>Enter the full path to adb.exe. MIFASK validates the executable before saving.</p><label htmlFor="adb-path">ADB executable path</label><input id="adb-path" className="adb-path-input" value={adbPath} onChange={e => setAdbPath(e.target.value)} placeholder="C:\\platform-tools\\adb.exe"/><div className="inventory-actions"><button className="primary-button" onClick={async () => { try { const result = await configureAdbPath(adbPath); localStorage.setItem('mifask-adb-path',adbPath.trim()); setAdbPathMessage('ADB configured: '+result); await refresh(); } catch(e) { setAdbPathMessage(String(e)); } }}>Save and test ADB</button><button className="subtle-button" onClick={async () => { setAdbPath(''); localStorage.removeItem('mifask-adb-path'); await configureAdbPath(''); await refresh(); setAdbPathMessage('Automatic detection enabled.'); }}>Automatic detection</button></div>{adbPathMessage && <p>{adbPathMessage}</p>}<p className="inventory-footnote">Try C:\\platform-tools\\adb.exe on this PC.</p></section>}
+
+          {active === 'Privacy & permissions' && (
+            <section className="backup-panel">
+              <div className="section-row"><div><h2>Privacy &amp; permissions</h2><p>Review what MIFASK stores, what it connects to and which device actions it can request.</p></div></div>
+              <div className="backup-notice"><ShieldCheck size={19}/><div><b>Local-first operation</b><p>Device discovery, app inventory, device health, storage scans and supported package actions run through the local ADB executable on your PC. MIFASK does not need an account or cloud service for these operations.</p></div></div>
+              <div className="diagnostic-grid">
+                <article><b>Local data stored</b><strong>On this PC</strong><small>Theme, ADB path, activity history, reviewed/disabled package tracking, UAD-ng database cache, backup history and retention preference are stored in application local storage.</small></article>
+                <article><b>External network requests</b><strong>UAD-ng only</strong><small>When loading debloat recommendations, MIFASK requests the public UAD-ng package list from GitHub raw/API or jsDelivr and may cache the validated list locally. Device serials and inventory are not included in those requests.</small></article>
+                <article><b>Telemetry & accounts</b><strong>Not implemented</strong><small>The inspected application code contains no analytics, advertising SDK, sign-in or telemetry integration. This statement applies to the current app code and dependencies reviewed for this phase.</small></article>
+                <article><b>ADB permissions</b><strong>USB debugging consent</strong><small>Android requires the user to authorise this computer. MIFASK requests only the ADB commands used by the selected feature; Android may deny access to protected app data and system areas.</small></article>
+                <article><b>Device changes</b><strong>Feature-specific</strong><small>App disable/restore, cache trimming, temporary-file cleanup and reboot actions can change device state. Use their individual confirmations and review package classifications before proceeding.</small></article>
+                <article><b>Backup privacy</b><strong>Unencrypted JSON</strong><small>Backup files may contain device identifiers, installed package names and local activity details. SHA-256 checks integrity; it does not encrypt the file. Protect exported files yourself.</small></article>
+              </div>
+              <div className="backup-notice"><div><b>Permission boundary</b><p>The current Tauri configuration exposes the app's registered Rust commands through the application IPC bridge and applies a Content Security Policy limiting network destinations. No additional OS permission or capability plugin was found in the reviewed configuration. This is a code/configuration review, not a third-party penetration test.</p></div></div>
+              <div className="backup-notice"><div><b>Clear local MIFASK data</b><p>Removes locally stored preferences, activity, cached UAD data, package tracking and backup history. It does not remove Android apps, alter your phone, or delete backup files exported outside the app.</p><button className="subtle-button" onClick={clearLocalPrivacyData}><Trash2 size={15}/> Clear local MIFASK data</button></div></div>
+              <p className="inventory-footnote">Privacy audit scope: application source, Tauri configuration, frontend storage and network call sites. Re-audit after adding integrations or new permissions.</p>
+            </section>
+          )}
 
           {active === 'Backup & restore' && (
             <section className="backup-panel">
