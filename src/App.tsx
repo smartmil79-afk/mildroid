@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import {
   Activity, AppWindow, Clock3, Database, HardDrive, LayoutDashboard,
   ListChecks, Moon, RefreshCw, Settings, ShieldCheck, Smartphone, Sun,
-  Usb, CircleHelp, CheckCircle2, History, Download, Trash2, FileJson, Upload, Power, Terminal, HardDrive
+  Usb, CircleHelp, CheckCircle2, History, Download, Trash2, FileJson, Upload, Power, Terminal
 } from 'lucide-react';
 import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings, disableAndroidUserPackage, restoreAndroidUserPackage, scanFastbootDevices, rebootAndroidDevice, scanStorage, trimAppCaches } from './services/deviceService';
 import type { AndroidDevice, DeviceScan, AppInventory, DeviceHealth } from './types';
