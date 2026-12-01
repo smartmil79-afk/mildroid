@@ -156,11 +156,12 @@ function App() {
       if (data.deviceSnapshot !== null && data.deviceSnapshot !== undefined) {
         const snapshot = data.deviceSnapshot;
         if (typeof snapshot.deviceSerial !== 'string' || typeof snapshot.scannedAt !== 'string' || !Array.isArray(snapshot.apps) || snapshot.apps.length > 20000) throw new Error('Device inventory snapshot is invalid.');
-        const validApps = snapshot.apps.every((item: any) => !!item && typeof item.packageName === 'string' && /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(item.packageName) && ['user','system','unknown'].includes(item.category) && (item.apkPath === undefined || typeof item.apkPath === 'string') && (item.installer === undefined || typeof item.installer === 'string') && (item.versionCode === undefined || typeof item.versionCode === 'string'));
+        const snapshotApps = snapshot.apps as unknown[];
+        const validApps = snapshotApps.every((item: any) => !!item && typeof item.packageName === 'string' && /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(item.packageName) && ['user','system','unknown'].includes(item.category) && (item.apkPath === undefined || typeof item.apkPath === 'string') && (item.installer === undefined || typeof item.installer === 'string') && (item.versionCode === undefined || typeof item.versionCode === 'string'));
         if (!validApps) throw new Error('One or more app inventory records are invalid.');
-        restoredInventory = { apps: snapshot.apps, deviceSerial: snapshot.deviceSerial, scannedAt: snapshot.scannedAt, message: 'Restored from a local MIFASK metadata backup. This is not a live device scan.' };
+        restoredInventory = { apps: snapshotApps as AppInventory['apps'], deviceSerial: snapshot.deviceSerial, scannedAt: snapshot.scannedAt, message: 'Restored from a local MIFASK metadata backup. This is not a live device scan.' };
         restoredHealth = snapshot.health && typeof snapshot.health === 'object' ? snapshot.health as DeviceHealth : null;
-        restoredDisabled = Array.isArray(snapshot.disabledPackages) ? snapshot.disabledPackages.filter((name): name is string => typeof name === 'string' && snapshot.apps.some((item: any) => item.packageName === name)) : [];
+        restoredDisabled = Array.isArray(snapshot.disabledPackages) ? snapshot.disabledPackages.filter((name): name is string => typeof name === 'string' && snapshotApps.some((item: any) => item.packageName === name)) : [];
       }
       setRestorePreview({
         fileName: file.name,
