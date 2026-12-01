@@ -5,7 +5,7 @@ import {
   ListChecks, Moon, RefreshCw, Settings, ShieldCheck, Smartphone, Sun,
   Usb, CircleHelp, CheckCircle2, History, Download, Trash2, FileJson, Upload, Power, Terminal
 } from 'lucide-react';
-import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings, disableAndroidUserPackage, restoreAndroidUserPackage, scanFastbootDevices, rebootAndroidDevice, scanStorage, trimAppCaches } from './services/deviceService';
+import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings, disableAndroidUserPackage, restoreAndroidUserPackage, scanFastbootDevices, rebootAndroidDevice, scanStorage, trimAppCaches, scanAdvancedStorage, cleanupTempFiles } from './services/deviceService';
 import type { AndroidDevice, DeviceScan, AppInventory, DeviceHealth } from './types';
 import { classifyInstalledApps } from './services/debloatService';
 import type { DebloatRecommendation } from './services/debloatService';
@@ -62,6 +62,10 @@ function App() {
   const [storageReport, setStorageReport] = useState<Awaited<ReturnType<typeof scanStorage>> | null>(null);
   const [storageBusy, setStorageBusy] = useState(false);
   const [storageMessage, setStorageMessage] = useState('');
+  const [advancedStorage, setAdvancedStorage] = useState<Awaited<ReturnType<typeof scanAdvancedStorage>> | null>(null);
+  const [advancedStorageBusy, setAdvancedStorageBusy] = useState(false);
+  const [selectedTempPaths, setSelectedTempPaths] = useState<string[]>([]);
+
 
 
   const [activity, setActivity] = useState<ActivityEntry[]>(() => {
@@ -210,6 +214,42 @@ function App() {
     } catch (e) { setStorageMessage(String(e)); recordActivity('Cache trim failed', String(e), 'warning'); }
     finally { setStorageBusy(false); }
   }, [selectedDevice, recordActivity, runStorageScan]);
+
+
+  const runAdvancedStorageScan = useCallback(async () => {
+    if (!selectedDevice) { setStorageMessage('Connect and authorise an Android device first.'); return; }
+    setAdvancedStorageBusy(true); setStorageMessage('');
+    try {
+      const report = await scanAdvancedStorage(selectedDevice.serial);
+      setAdvancedStorage(report); setSelectedTempPaths([]);
+      setStorageMessage(report.message);
+      recordActivity('Advanced storage scan', `Scanned ${report.scannedFiles} shared-storage files on ${selectedDevice.model || selectedDevice.serial}`);
+    } catch (e) { setStorageMessage(String(e)); }
+    finally { setAdvancedStorageBusy(false); }
+  }, [selectedDevice, recordActivity]);
+
+  const runTempCleanup = useCallback(async () => {
+    if (!selectedDevice || selectedTempPaths.length === 0) return;
+    const ok = window.confirm(`Permanently remove ${selectedTempPaths.length} selected temporary file(s) from the Downloads folder? Review the exact paths first. Personal photos, videos, documents and app data are not targeted.`);
+    if (!ok) return;
+    setAdvancedStorageBusy(true);
+    try {
+      const message = await cleanupTempFiles(selectedDevice.serial, selectedTempPaths);
+      setStorageMessage(message); recordActivity('Temporary files cleaned', message, 'warning');
+      await runAdvancedStorageScan();
+    } catch (e) { setStorageMessage(String(e)); recordActivity('Temporary cleanup failed', String(e), 'warning'); }
+    finally { setAdvancedStorageBusy(false); }
+  }, [selectedDevice, selectedTempPaths, recordActivity, runAdvancedStorageScan]);
+
+  const exportAdvancedStorageReport = useCallback(() => {
+    if (!advancedStorage) return;
+    const payload = { ...advancedStorage, exportedAt: new Date().toISOString(), note: 'Shared-storage inventory only. Duplicate groups are possible matches by size, not verified identical content.' };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = `mifask-storage-report-${new Date().toISOString().slice(0,10)}.json`;
+    document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+    recordActivity('Storage report exported', `Exported ${advancedStorage.scannedFiles} file records`);
+  }, [advancedStorage, recordActivity]);
 
   const refreshFastboot = useCallback(async () => {
     setDeviceToolBusy(true); setDeviceToolMessage('');
@@ -473,6 +513,29 @@ function App() {
                   <p className="inventory-footnote">Android decides what cache files are eligible. This does not clear app data, sign-in information, photos, videos, downloads or documents. The amount reclaimed is not guaranteed.</p>
                 </div>
               </>}
+
+                <div className="device-tool-card">
+                  <div className="device-tool-heading"><HardDrive size={20}/><div><b>Advanced storage inspection</b><p>Analyse shared storage categories, large files, possible duplicates and temporary downloads.</p></div></div>
+                  <div className="inventory-actions">
+                    <button className="primary-button" disabled={advancedStorageBusy} onClick={() => void runAdvancedStorageScan()}><RefreshCw size={14} className={advancedStorageBusy ? 'spin' : ''}/>{advancedStorageBusy ? 'Scanning…' : 'Scan shared storage'}</button>
+                    <button className="subtle-button" disabled={!advancedStorage} onClick={exportAdvancedStorageReport}><Download size={14}/> Export report (JSON)</button>
+                  </div>
+                  {advancedStorage && <>
+                    <p className="inventory-footnote">Scanned {advancedStorage.scannedFiles.toLocaleString()} files · {advancedStorage.scannedAt}. Scope: shared storage only; Android permissions and OEM restrictions may hide some locations.</p>
+                    <h3>Storage by category</h3>
+                    <div className="storage-category-grid">{advancedStorage.categories.map(category=><div className="storage-category" key={category.name}><b>{category.name}</b><strong>{category.sizeMb >= 1024 ? (category.sizeMb/1024).toFixed(2)+' GB' : category.sizeMb.toFixed(1)+' MB'}</strong><small>{category.files.toLocaleString()} files</small></div>)}</div>
+                    <h3>Large files (100 MB or more)</h3>
+                    {advancedStorage.largeFiles.length ? <div className="storage-file-list">{advancedStorage.largeFiles.map(file=><div key={file.path}><code>{file.path}</code><b>{file.sizeMb.toFixed(1)} MB</b></div>)}</div> : <p className="inventory-footnote">No files above 100 MB were found in the scanned locations.</p>}
+                    <h3>Possible duplicates (same file size)</h3>
+                    {advancedStorage.duplicateGroups.length ? <div className="storage-file-list">{advancedStorage.duplicateGroups.map((group,i)=><div key={i}><span>{group.paths.length} files · {group.sizeMb.toFixed(1)} MB each</span><small>{group.paths.join(' · ')}</small><badge color="warning">Not hash-verified</badge></div>)}</div> : <p className="inventory-footnote">No same-size file groups found.</p>}
+                    <h3>Temporary downloads — preview before cleanup</h3>
+                    {advancedStorage.tempCandidates.length ? <>
+                      <p className="inventory-footnote">Only .tmp, .temp, .part and .download files directly under Downloads are eligible. Review each path before selecting.</p>
+                      <div className="storage-file-list">{advancedStorage.tempCandidates.map(file=><label key={file.path}><input type="checkbox" checked={selectedTempPaths.includes(file.path)} onChange={e=>setSelectedTempPaths(old=>e.target.checked?[...old,file.path]:old.filter(path=>path!==file.path))}/><code>{file.path}</code><b>{file.sizeMb.toFixed(1)} MB</b></label>)}</div>
+                      <button className="subtle-button" disabled={advancedStorageBusy || selectedTempPaths.length===0} onClick={()=>void runTempCleanup()}><Trash2 size={14}/> Clean selected ({selectedTempPaths.length})</button>
+                    </> : <p className="inventory-footnote">No eligible temporary download files were found.</p>}
+                  </>}
+                </div>
               {storageMessage && <div className="backup-feedback" role="status">{storageMessage}</div>}
             </section>
           )}
