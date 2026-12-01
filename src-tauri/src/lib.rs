@@ -58,7 +58,8 @@ fn get_android_storage_report(serial: String) -> Result<StorageReport, String> {
 fn trim_android_app_caches(serial: String, target_free_mb: u32, confirmed: bool) -> Result<String, String> {
     trim_android_caches(&serial, target_free_mb, confirmed)
 }
-\n#[cfg_attr(mobile, tauri::mobile_entry_point)]
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -70,7 +71,9 @@ pub fn run() {
             disable_android_user_package,
             restore_android_user_package,
             list_fastboot_android_devices,
-            reboot_android_device_mode
+            reboot_android_device_mode,
+            get_android_storage_report,
+            trim_android_app_caches
         ])
         .run(tauri::generate_context!())
         .expect("error while running MIFASK Android Cleaner");
