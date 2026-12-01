@@ -527,7 +527,7 @@ function App() {
                     <h3>Large files (100 MB or more)</h3>
                     {advancedStorage.largeFiles.length ? <div className="storage-file-list">{advancedStorage.largeFiles.map(file=><div key={file.path}><code>{file.path}</code><b>{file.sizeMb.toFixed(1)} MB</b></div>)}</div> : <p className="inventory-footnote">No files above 100 MB were found in the scanned locations.</p>}
                     <h3>Possible duplicates (same file size)</h3>
-                    {advancedStorage.duplicateGroups.length ? <div className="storage-file-list">{advancedStorage.duplicateGroups.map((group,i)=><div key={i}><span>{group.paths.length} files · {group.sizeMb.toFixed(1)} MB each</span><small>{group.paths.join(' · ')}</small><badge color="warning">Not hash-verified</badge></div>)}</div> : <p className="inventory-footnote">No same-size file groups found.</p>}
+                    {advancedStorage.duplicateGroups.length ? <div className="storage-file-list">{advancedStorage.duplicateGroups.map((group,i)=><div key={i}><span>{group.paths.length} files · {group.sizeMb.toFixed(1)} MB each</span><small>{group.paths.join(' · ')}</small><span className="storage-unverified">Not hash-verified</span></div>)}</div> : <p className="inventory-footnote">No same-size file groups found.</p>}
                     <h3>Temporary downloads — preview before cleanup</h3>
                     {advancedStorage.tempCandidates.length ? <>
                       <p className="inventory-footnote">Only .tmp, .temp, .part and .download files directly under Downloads are eligible. Review each path before selecting.</p>
