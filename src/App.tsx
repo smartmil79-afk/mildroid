@@ -3,9 +3,9 @@ import type { ReactNode } from 'react';
 import {
   Activity, AppWindow, Clock3, Database, HardDrive, LayoutDashboard,
   ListChecks, Moon, RefreshCw, Settings, ShieldCheck, Smartphone, Sun,
-  Usb, CircleHelp, CheckCircle2, History, Download, Trash2, FileJson, Upload
+  Usb, CircleHelp, CheckCircle2, History, Download, Trash2, FileJson, Upload, Power, Terminal
 } from 'lucide-react';
-import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings, disableAndroidUserPackage, restoreAndroidUserPackage } from './services/deviceService';
+import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings, disableAndroidUserPackage, restoreAndroidUserPackage, scanFastbootDevices, rebootAndroidDevice } from './services/deviceService';
 import type { AndroidDevice, DeviceScan, AppInventory, DeviceHealth } from './types';
 import { classifyInstalledApps } from './services/debloatService';
 import type { DebloatRecommendation } from './services/debloatService';
@@ -17,7 +17,7 @@ const nav = [
   { label: 'Connected devices', icon: Smartphone },
   { label: 'App manager', icon: AppWindow },
   { label: 'Debloat recommendations', icon: ListChecks },
-  { label: 'Backup & restore', icon: Database },
+  { label: 'Device tools', icon: Terminal },\n  { label: 'Backup & restore', icon: Database },
   { label: 'Activity history', icon: Clock3 },
   { label: 'Settings', icon: Settings },
 ];
@@ -54,6 +54,10 @@ function App() {
   const [selectedSerial, setSelectedSerial] = useState('');
   const [health, setHealth] = useState<DeviceHealth | null>(null);
   const [healthBusy, setHealthBusy] = useState(false);
+  const [fastbootState, setFastbootState] = useState<{ available: boolean; serials: string[]; message: string } | null>(null);
+  const [deviceToolBusy, setDeviceToolBusy] = useState(false);
+  const [deviceToolMessage, setDeviceToolMessage] = useState('');
+
   const [activity, setActivity] = useState<ActivityEntry[]>(() => {
     try { return JSON.parse(localStorage.getItem('mifask-activity') || '[]') as ActivityEntry[]; }
     catch { return []; }
@@ -173,6 +177,38 @@ function App() {
       setSelectedSerial(connected[0]?.serial ?? '');
     }
   }, [devices, selectedSerial]);
+
+
+  const refreshFastboot = useCallback(async () => {
+    setDeviceToolBusy(true); setDeviceToolMessage('');
+    try {
+      const result = await scanFastbootDevices();
+      setFastbootState(result);
+      setDeviceToolMessage(result.message);
+      recordActivity('Fastboot detection', result.message, result.available ? 'success' : 'warning');
+    } catch (e) { setDeviceToolMessage(String(e)); }
+    finally { setDeviceToolBusy(false); }
+  }, [recordActivity]);
+
+  const requestDeviceReboot = useCallback(async (target: 'system' | 'recovery' | 'bootloader') => {
+    if (!selectedDevice) { setDeviceToolMessage('Connect and authorise a device first.'); return; }
+    const descriptions: Record<typeof target, string> = {
+      system: 'restart Android normally',
+      recovery: 'restart into the device recovery environment',
+      bootloader: 'restart into the bootloader / Fastboot entry screen',
+    };
+    const warning = target === 'system'
+      ? 'The phone will restart and disconnect temporarily.'
+      : 'The phone will leave Android and enter a maintenance mode. You may need the phone buttons or a normal reboot command to return.';
+    if (!window.confirm(`Confirm: ${descriptions[target]}? ${warning} This does not unlock, erase, or flash the phone.`)) return;
+    setDeviceToolBusy(true); setDeviceToolMessage('');
+    try {
+      const message = await rebootAndroidDevice(selectedDevice.serial, target);
+      setDeviceToolMessage(message);
+      recordActivity('Device reboot', `Requested ${target} mode for ${selectedDevice.model || selectedDevice.serial}`, 'warning');
+    } catch (e) { setDeviceToolMessage(String(e)); recordActivity('Device reboot failed', String(e), 'warning'); }
+    finally { setDeviceToolBusy(false); }
+  }, [selectedDevice, recordActivity]);
 
   const loadHealth = useCallback(async () => {
     if (!selectedDevice) { setError('Connect and authorise an Android device before running diagnostics.'); return; }
@@ -385,6 +421,34 @@ function App() {
                   <p className="health-footnote">Diagnostics are read-only. Battery temperature and storage figures are reported by Android and may vary by device. Last scan: {new Date(Number(health.scannedAt) * 1000).toLocaleString()}.</p>
                 </>
               )}
+            </section>
+          )}
+
+
+          {active === 'Device tools' && (
+            <section className="device-tools-panel">
+              <div className="section-row">
+                <div><h2>Device modes &amp; diagnostics</h2><p>Controlled reboot options and read-only Fastboot detection.</p></div>
+                {connected.length > 1 && <select className="device-picker" aria-label="Choose Android device" value={selectedDevice?.serial ?? ''} onChange={e => setSelectedSerial(e.target.value)}><option value="" disabled>Select device</option>{connected.map(device => <option key={device.serial} value={device.serial}>{device.model || device.serial}</option>)}</select>}
+              </div>
+              <div className="device-tool-card">
+                <div className="device-tool-heading"><Power size={20}/><div><b>Restart device</b><p>Choose a standard Android restart destination. Each action requires confirmation.</p></div></div>
+                {connected.length === 0 ? <p className="inventory-footnote">No authorised Android device detected. Connect and approve USB debugging first.</p> : <>
+                  <div className="device-tool-actions">
+                    <button className="subtle-button" disabled={deviceToolBusy} onClick={() => void requestDeviceReboot('system')}>Restart Android</button>
+                    <button className="subtle-button" disabled={deviceToolBusy} onClick={() => void requestDeviceReboot('recovery')}>Enter Recovery</button>
+                    <button className="subtle-button" disabled={deviceToolBusy} onClick={() => void requestDeviceReboot('bootloader')}>Enter Bootloader</button>
+                  </div>
+                  <p className="inventory-footnote">Entering recovery or bootloader does not itself unlock the bootloader, wipe data, or install firmware. Menu availability varies by manufacturer and model.</p>
+                </>}
+              </div>
+              <div className="device-tool-card">
+                <div className="device-tool-heading"><Terminal size={20}/><div><b>Fastboot device detection</b><p>Check whether Android Platform Tools can see a device already in Fastboot mode. This check makes no device changes.</p></div></div>
+                <button className="primary-button" disabled={deviceToolBusy} onClick={() => void refreshFastboot()}><RefreshCw size={14} className={deviceToolBusy ? 'spin' : ''}/> {deviceToolBusy ? 'Checking…' : 'Scan Fastboot devices'}</button>
+                {fastbootState && <div className="fastboot-results"><b>{fastbootState.available ? `${fastbootState.serials.length} Fastboot device(s) detected` : 'Fastboot unavailable'}</b>{fastbootState.serials.map(serial => <code key={serial}>{serial}</code>)}<p>{fastbootState.message}</p></div>}
+              </div>
+              {deviceToolMessage && <div className="backup-feedback" role="status">{deviceToolMessage}</div>}
+              <div className="safety-explainer"><ShieldCheck size={20}/><div><b>Safety boundary</b><p>This first phase does not unlock bootloaders, erase data, change partitions, flash firmware or install custom ROMs. Firmware tools will be added only with verified device compatibility and recovery safeguards.</p></div></div>
             </section>
           )}
 
