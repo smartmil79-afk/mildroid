@@ -38,6 +38,7 @@ function App() {
   const previousConnectedRef = useRef<Set<string>>(new Set());
   const [disabledPackages, setDisabledPackages] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('mifask-disabled-packages') || '[]') as string[]; } catch { return []; } });
   const [packageOperationBusy, setPackageOperationBusy] = useState('');
+  const [selectedBulkPackages, setSelectedBulkPackages] = useState<string[]>([]);
   const [reviewedPackages, setReviewedPackages] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('mifask-reviewed-packages') || '[]') as string[]; } catch { return []; } });
   const [scan, setScan] = useState<DeviceScan | null>(null);
   const [busy, setBusy] = useState(false);
@@ -376,6 +377,42 @@ function App() {
   }, [selectedDevice, recordActivity, loadApps]);
 
 
+
+  const runBulkPackageAction = useCallback(async (restore: boolean) => {
+    if (!selectedDevice || selectedBulkPackages.length === 0) return;
+    if (selectedBulkPackages.length > 10) { setError('Select no more than 10 apps per batch.'); return; }
+    const eligible = selectedBulkPackages.filter(name => {
+      const app = inventory?.apps.find(item => item.packageName === name);
+      const recommendation = debloatResults.find(item => item.packageName === name);
+      return app?.category === 'user' && (restore
+        ? disabledPackages.includes(name)
+        : recommendation?.removal === 'Recommended' && recommendation.status === 'review' && recommendation.dependencyWarnings.length === 0);
+    });
+    if (eligible.length !== selectedBulkPackages.length) { setError('Some selections are not eligible. Batch disable requires a current Recommended, dependency-clear user-app review; restore is limited to recorded disabled apps.'); return; }
+    const ok = window.confirm(restore
+      ? 'Restore the enabled state of ' + eligible.length + ' selected user app(s)?'
+      : 'Temporarily disable ' + eligible.length + ' selected user app(s) marked Recommended by UAD-ng? This is reversible; no app data is deleted.');
+    if (!ok) return;
+    setPackageOperationBusy('batch'); setError('');
+    const completed: string[] = [];
+    try {
+      for (const packageName of eligible) {
+        const result = restore
+          ? await restoreAndroidUserPackage(selectedDevice.serial, packageName)
+          : await disableAndroidUserPackage(selectedDevice.serial, packageName);
+        if (!result.verified) throw new Error('Android could not verify the state of ' + packageName);
+        completed.push(packageName);
+      }
+      setDisabledPackages(previous => restore ? previous.filter(name => !completed.includes(name)) : [...new Set([...previous, ...completed])]);
+      setSelectedBulkPackages([]);
+      recordActivity(restore ? 'Batch app restore' : 'Batch app disable', completed.length + ' user app(s) on ' + (selectedDevice.model || selectedDevice.serial), 'warning');
+      await loadApps();
+    } catch (e) {
+      setError('Batch operation stopped after ' + completed.length + ' verified change(s): ' + String(e) + '. Review the device and restore any app if needed.');
+      recordActivity('Batch app operation incomplete', completed.length + ' completed; ' + String(e), 'warning');
+    } finally { setPackageOperationBusy(''); }
+  }, [selectedDevice, selectedBulkPackages, inventory, debloatResults, disabledPackages, recordActivity, loadApps]);
+
   const allApps = inventory?.apps ?? [];
   const matchedDebloat = debloatResults.filter(item => item.source === 'UAD-ng');
   const debloatCounts = { Recommended: matchedDebloat.filter(item => item.removal === 'Recommended' && item.status === 'review').length, Advanced: matchedDebloat.filter(item => item.removal === 'Advanced' && item.status === 'review').length, Expert: matchedDebloat.filter(item => item.removal === 'Expert' && item.status === 'review').length, protected: matchedDebloat.filter(item => item.status === 'protected').length };
@@ -639,11 +676,16 @@ function App() {
                       <option value="all">All categories</option><option value="user">User apps</option><option value="system">System apps</option><option value="unknown">Unknown</option>
                     </select>
                   </div>
-                  <div className="inventory-table-wrap">
+                  <div className="inventory-actions batch-app-actions">
+                    <span>{selectedBulkPackages.length} selected (max 10)</span>
+                    <button className="subtle-button" disabled={packageOperationBusy !== '' || selectedBulkPackages.length===0} onClick={()=>void runBulkPackageAction(false)}>Disable selected (Recommended only)</button>
+                    <button className="subtle-button" disabled={packageOperationBusy !== '' || selectedBulkPackages.length===0} onClick={()=>void runBulkPackageAction(true)}>Restore selected</button>
+                    <button className="subtle-button" disabled={selectedBulkPackages.length===0} onClick={()=>setSelectedBulkPackages([])}>Clear selection</button>
+                  </div><div className="inventory-table-wrap">
                     <table className="inventory-table">
                       <thead><tr><th>Package</th><th>Category</th><th>Version code</th><th>Installer</th><th>Review</th></tr></thead>
                       <tbody>{visibleApps.map(app => <tr key={app.packageName}>
-                        <td><b>{app.packageName}</b><small>{app.apkPath ?? 'APK path not reported'}</small></td>
+                        <td><label className="app-select-cell"><input type="checkbox" checked={selectedBulkPackages.includes(app.packageName)} disabled={app.category !== 'user' || (selectedBulkPackages.length>=10 && !selectedBulkPackages.includes(app.packageName))} onChange={e=>setSelectedBulkPackages(old=>e.target.checked?[...old,app.packageName]:old.filter(name=>name!==app.packageName))}/><span><b>{app.packageName}</b><small>{app.apkPath ?? 'APK path not reported'}</small></span></label></td>
                         <td><span className={`category-tag ${app.category}`}>{app.category}</span></td>
                         <td>{app.versionCode ?? '—'}</td><td>{app.installer ?? 'Unknown'}</td><td><button className="subtle-button" onClick={async () => { try { const message = await openAndroidAppSettings(selectedDevice!.serial, app.packageName); setAppSettingsMessage(message); recordActivity('Opened Android app settings', app.packageName, 'info'); } catch (e) { setAppSettingsMessage(String(e)); } }}>Open settings</button></td>
                       </tr>)}</tbody>
