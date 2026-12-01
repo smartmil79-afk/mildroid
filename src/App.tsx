@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
-  Activity, AppWindow, Clock3, Database, HardDrive, LayoutDashboard,
+  Activity, AppWindow, Clock3, Database, HardDrive, LayoutDashboard, CalendarClock,
   ListChecks, Moon, RefreshCw, Settings, ShieldCheck, Smartphone, Sun,
   Usb, CircleHelp, CheckCircle2, History, Download, Trash2, FileJson, Upload, Power, Terminal
 } from 'lucide-react';
@@ -25,6 +25,7 @@ const nav = [
   { label: 'Settings', icon: Settings },
   { label: 'Privacy & permissions', icon: ShieldCheck },
   { label: 'Health monitoring', icon: Activity },
+  { label: 'Maintenance planner', icon: CalendarClock },
 ];
 
 function App() {
@@ -64,6 +65,10 @@ function App() {
   const [monitorInterval, setMonitorInterval] = useState<number>(60);
   const [healthHistory, setHealthHistory] = useState<DeviceHealth[]>(() => { try { const saved = JSON.parse(localStorage.getItem('mifask-health-history') || '[]'); return Array.isArray(saved) ? saved.slice(0, 100) : []; } catch { return []; } });
   const monitorInFlightRef = useRef(false);
+  const [maintenanceIntervalDays, setMaintenanceIntervalDays] = useState<number>(() => { const saved = Number(localStorage.getItem('mifask-maintenance-interval-days') || '7'); return [7, 14, 30].includes(saved) ? saved : 7; });
+  const [lastMaintenanceAt, setLastMaintenanceAt] = useState<number>(() => { const saved = Number(localStorage.getItem('mifask-maintenance-last-run') || '0'); return Number.isFinite(saved) ? saved : 0; });
+  const [maintenanceBusy, setMaintenanceBusy] = useState(false);
+  const [maintenanceMessage, setMaintenanceMessage] = useState('');
   const [fastbootState, setFastbootState] = useState<{ available: boolean; serials: string[]; message: string } | null>(null);
   const [deviceToolBusy, setDeviceToolBusy] = useState(false);
   const [deviceToolMessage, setDeviceToolMessage] = useState('');
@@ -89,7 +94,7 @@ function App() {
     if (!confirmed) return;
     const keys = [
       'mifask-theme', 'mifask-adb-path', 'mifask-disabled-packages',
-      'mifask-reviewed-packages', 'mifask-activity', 'mifask-backup-history',
+      'mifask-reviewed-packages', 'mifask-activity', 'mifask-health-history', 'mifask-maintenance-interval-days', 'mifask-maintenance-last-run', 'mifask-backup-history',
       'mifask-backup-retention', 'mifask-uad-list-cache-v1', 'mifask-uad-list-cache-time-v1'
     ];
     keys.forEach(key => localStorage.removeItem(key));
@@ -99,6 +104,36 @@ function App() {
   const recordActivity = useCallback((action: string, detail: string, status: ActivityEntry['status'] = 'success') => {
     setActivity(previous => [{ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, timestamp: Date.now(), action, detail, status }, ...previous].slice(0, 100));
   }, []);
+
+  const runMaintenanceCheck = useCallback(async () => {
+    if (maintenanceBusy) return;
+    setMaintenanceBusy(true);
+    setMaintenanceMessage('Running safe maintenance checks…');
+    try {
+      const deviceScan = await scanDevices();
+      const ready = deviceScan.devices.filter(device => device.state === 'device');
+      let detail = `ADB scan completed. ${ready.length} authorised device(s) detected.`;
+      if (selectedSerial && ready.some(device => device.serial === selectedSerial)) {
+        const [healthResult, storageResult] = await Promise.allSettled([scanDeviceHealth(selectedSerial), scanStorage(selectedSerial)]);
+        if (healthResult.status === 'fulfilled') { setHealth(healthResult.value); setHealthHistory(previous => [healthResult.value, ...previous].slice(0, 100)); detail += ' Device health snapshot collected.'; }
+        else detail += ' Device health scan unavailable.';
+        if (storageResult.status === 'fulfilled') { setStorageReport(storageResult.value); detail += ' Storage summary collected.'; }
+        else detail += ' Storage scan unavailable.';
+      } else if (ready.length) {
+        detail += ' Select a device in the device list to include health and storage checks.';
+      }
+      const completedAt = Date.now();
+      setLastMaintenanceAt(completedAt);
+      localStorage.setItem('mifask-maintenance-last-run', String(completedAt));
+      localStorage.setItem('mifask-maintenance-interval-days', String(maintenanceIntervalDays));
+      recordActivity('Maintenance check completed', detail, ready.length ? 'success' : 'warning');
+      setMaintenanceMessage(detail);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'Maintenance checks could not be completed.';
+      setMaintenanceMessage(message);
+      recordActivity('Maintenance check failed', message, 'warning');
+    } finally { setMaintenanceBusy(false); }
+  }, [maintenanceBusy, selectedSerial, maintenanceIntervalDays, recordActivity]);
   const backupInputRef = useRef<HTMLInputElement>(null);
   const [backupMessage, setBackupMessage] = useState('');
   const [backupIntegrity, setBackupIntegrity] = useState('');
@@ -812,7 +847,7 @@ function App() {
               <div className="section-row"><div><h2>Privacy &amp; permissions</h2><p>Review what MIFASK stores, what it connects to and which device actions it can request.</p></div></div>
               <div className="backup-notice"><ShieldCheck size={19}/><div><b>Local-first operation</b><p>Device discovery, app inventory, device health, storage scans and supported package actions run through the local ADB executable on your PC. MIFASK does not need an account or cloud service for these operations.</p></div></div>
               <div className="diagnostic-grid">
-                <article><b>Local data stored</b><strong>On this PC</strong><small>Theme, ADB path, activity history, reviewed/disabled package tracking, UAD-ng database cache, backup history and retention preference are stored in application local storage.</small></article>
+                <article><b>Local data stored</b><strong>On this PC</strong><small>Theme, ADB path, activity and device health history, maintenance schedule, last maintenance date, reviewed/disabled package tracking, UAD-ng database cache, backup history and retention preference are stored in application local storage.</small></article>
                 <article><b>External network requests</b><strong>UAD-ng only</strong><small>When loading debloat recommendations, MIFASK requests the public UAD-ng package list from GitHub raw/API or jsDelivr and may cache the validated list locally. Device serials and inventory are not included in those requests.</small></article>
                 <article><b>Telemetry & accounts</b><strong>Not implemented</strong><small>The inspected application code contains no analytics, advertising SDK, sign-in or telemetry integration. This statement applies to the current app code and dependencies reviewed for this phase.</small></article>
                 <article><b>ADB permissions</b><strong>USB debugging consent</strong><small>Android requires the user to authorise this computer. MIFASK requests only the ADB commands used by the selected feature; Android may deny access to protected app data and system areas.</small></article>
@@ -820,7 +855,7 @@ function App() {
                 <article><b>Backup privacy</b><strong>Unencrypted JSON</strong><small>Backup files may contain device identifiers, installed package names and local activity details. SHA-256 checks integrity; it does not encrypt the file. Protect exported files yourself.</small></article>
               </div>
               <div className="backup-notice"><div><b>Permission boundary</b><p>The current Tauri configuration exposes the app's registered Rust commands through the application IPC bridge and applies a Content Security Policy limiting network destinations. No additional OS permission or capability plugin was found in the reviewed configuration. This is a code/configuration review, not a third-party penetration test.</p></div></div>
-              <div className="backup-notice"><div><b>Clear local MIFASK data</b><p>Removes locally stored preferences, activity, cached UAD data, package tracking and backup history. It does not remove Android apps, alter your phone, or delete backup files exported outside the app.</p><button className="subtle-button" onClick={clearLocalPrivacyData}><Trash2 size={15}/> Clear local MIFASK data</button></div></div>
+              <div className="backup-notice"><div><b>Clear local MIFASK data</b><p>Removes locally stored preferences, activity and health history, maintenance schedule, cached UAD data, package tracking and backup history. It does not remove Android apps, alter your phone, or delete backup files exported outside the app.</p><button className="subtle-button" onClick={clearLocalPrivacyData}><Trash2 size={15}/> Clear local MIFASK data</button></div></div>
               <p className="inventory-footnote">Privacy audit scope: application source, Tauri configuration, frontend storage and network call sites. Re-audit after adding integrations or new permissions.</p>
             </section>
           )}
@@ -852,6 +887,21 @@ function App() {
               <div className="section-row"><div><h3>Monitoring history</h3><p>Stored locally on this PC. No telemetry upload.</p></div><div className="inventory-actions"><button className="subtle-button" onClick={exportHealthHistory} disabled={!healthHistory.length}><Download size={14}/> Export CSV</button><button className="subtle-button" onClick={clearHealthHistory} disabled={!healthHistory.length}><Trash2 size={14}/> Clear history</button></div></div>
               {healthHistory.length ? <div className="activity-list">{healthHistory.filter(item => !selectedDevice || item.deviceSerial === selectedDevice.serial).slice(0, 30).map((item,index) => <article className="activity-row" key={item.deviceSerial + item.scannedAt + index}><div><b>{item.model || item.deviceSerial}</b><small>{new Date(Number(item.scannedAt) * 1000).toLocaleString()} · Battery {item.batteryLevel == null ? '—' : item.batteryLevel + '%'} · {item.batteryStatus || 'status unknown'}</small></div><span>{item.storageUsedPercent == null ? 'Storage —' : item.storageUsedPercent.toFixed(1) + '% used'}{item.batteryTemperatureC == null ? '' : ' · ' + item.batteryTemperatureC.toFixed(1) + ' °C'}</span></article>)}</div> : <div className="health-empty"><Activity size={18}/><span>No health samples saved yet. Run diagnostics or start monitoring.</span></div>}
               <p className="inventory-footnote">Readings depend on what Android and the device manufacturer expose over ADB. This feature does not measure CPU/GPU benchmark performance, battery capacity/health percentage, or diagnose hardware faults.</p>
+            </section>
+          )}
+          {active === 'Maintenance planner' && (
+            <section className="device-tools-panel">
+              <div className="section-row"><div><h2>Maintenance planner</h2><p>Run a guided, local maintenance review. Checks are read-only and never disable apps, delete files, trim caches or reboot your phone.</p></div></div>
+              <div className="backup-notice"><CalendarClock size={19}/><div><b>{lastMaintenanceAt ? 'Last completed: ' + new Date(lastMaintenanceAt).toLocaleString() : 'No maintenance check recorded'}</b><p>{lastMaintenanceAt ? 'Next reminder is due ' + (Date.now() >= lastMaintenanceAt + maintenanceIntervalDays * 86400000 ? 'now.' : 'in ' + Math.ceil((lastMaintenanceAt + maintenanceIntervalDays * 86400000 - Date.now()) / 86400000) + ' day(s).') : 'Run your first check to start the maintenance reminder schedule.'} Reminders are shown inside the app; they do not run while the app is closed.</p></div></div>
+              <div className="diagnostic-grid">
+                <article><b>Reminder interval</b><strong><select className="device-picker" value={maintenanceIntervalDays} onChange={event => { const value = Number(event.target.value); setMaintenanceIntervalDays(value); localStorage.setItem('mifask-maintenance-interval-days', String(value)); }}><option value={7}>Every 7 days</option><option value={14}>Every 14 days</option><option value={30}>Every 30 days</option></select></strong><small>Local reminder preference</small></article>
+                <article><b>ADB connectivity</b><strong>Included</strong><small>Checks whether authorised devices are detected</small></article>
+                <article><b>Device health</b><strong>{selectedSerial ? 'Included' : 'Awaiting device selection'}</strong><small>Battery, OS patch and storage details when a device is selected</small></article>
+                <article><b>Storage summary</b><strong>Read-only</strong><small>Collects available storage metrics; does not remove files</small></article>
+              </div>
+              <div className="backup-actions"><article className="backup-card"><span className="backup-icon"><ShieldCheck size={22}/></span><h3>Run maintenance check</h3><p>Check ADB connectivity and, when a selected authorised device is available, refresh its health and storage summaries.</p><button className="primary-button" onClick={() => void runMaintenanceCheck()} disabled={maintenanceBusy}>{maintenanceBusy ? 'Checking…' : 'Run safe maintenance check'}</button></article></div>
+              {maintenanceMessage && <div className="backup-feedback" role="status">{maintenanceMessage}</div>}
+              <p className="inventory-footnote">This is an in-app planner, not a Windows background service. No scheduled work runs while MIFASK is closed. Destructive maintenance remains separate and requires its own explicit action and confirmation.</p>
             </section>
           )}
           {active === 'Diagnostics & reports' && (
