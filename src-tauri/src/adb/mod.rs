@@ -530,6 +530,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_storage_volume_rows() {
+        let parsed = parse_storage_volumes("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/block/dm-1 104857600 52428800 52428800 50% /data");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].mount_point, "/data");
+        assert!((parsed[0].used_percent - 50.0).abs() < 0.01);
+        assert!((parsed[0].total_gb - 100.0).abs() < 0.01);
+    }
+
+    #[test]
     fn validates_package_names_before_operations() {
         assert!(validate_package_name("com.example.app").is_ok());
         assert!(validate_package_name("com..example").is_err());
