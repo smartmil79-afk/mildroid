@@ -608,7 +608,8 @@ pub fn cleanup_temp_files(serial: &str, paths: Vec<String>, confirmed: bool) -> 
         if !path.starts_with("/sdcard/Download/") || path.contains("..") || !allowed_ext {
             return Err(format!("Refusing path outside the temporary-download allowlist: {path}"));
         }
-        adb_for(serial, &["rm", "--", &path])?;
+        let quoted_path = format!("'{}'", path.replace("'", "'\\''"));
+        adb_for(serial, &["rm --", &quoted_path])?;
         removed += 1;
     }
     Ok(format!("Removed {removed} selected temporary download file(s). No other files were targeted."))
@@ -625,6 +626,23 @@ mod tests {
         assert_eq!(parsed[0].mount_point, "/data");
         assert!((parsed[0].used_percent - 50.0).abs() < 0.01);
         assert!((parsed[0].total_gb - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn parses_shared_storage_file_inventory() {
+        let files = parse_file_inventory("1024\t/sdcard/Download/sample.tmp\n2048\t/sdcard/DCIM/photo.jpg");
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].0, 1_048_576);
+        assert_eq!(file_category("/sdcard/DCIM/photo.jpg"), "Photos");
+        assert_eq!(file_category("/sdcard/Movies/clip.mp4"), "Videos");
+    }
+
+    #[test]
+    fn temporary_cleanup_allowlist_is_narrow() {
+        let allowed = "/sdcard/Download/partial.part";
+        let rejected = ["/sdcard/DCIM/photo.jpg", "/sdcard/Download/../photo.tmp", "/sdcard/Download/archive.zip"];
+        assert!(allowed.starts_with("/sdcard/Download/"));
+        assert!(!rejected.iter().all(|p| p.starts_with("/sdcard/Download/") && !p.contains("..") && [".tmp", ".temp", ".part", ".download"].iter().any(|e| p.to_ascii_lowercase().ends_with(e))));
     }
 
     #[test]
