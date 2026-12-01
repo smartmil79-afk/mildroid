@@ -20,6 +20,7 @@ const nav = [
   { label: 'Device tools', icon: Terminal },
   { label: 'Storage manager', icon: HardDrive },
   { label: 'Backup & restore', icon: Database },
+  { label: 'Diagnostics & reports', icon: FileJson },
   { label: 'Activity history', icon: Clock3 },
   { label: 'Settings', icon: Settings },
 ];
@@ -432,6 +433,30 @@ function App() {
     ? Math.round(((userApps.length - appsWithoutInstaller.length) / userApps.length) * 100)
     : 0;
 
+
+  const exportDiagnosticsReport = useCallback(() => {
+    const report = {
+      product: 'MIFASK Android Cleaner',
+      reportType: 'Device diagnostics and audit',
+      generatedAt: new Date().toISOString(),
+      connection: { adbAvailable: scan?.adbAvailable ?? false, connectedDevices: devices.map(device => ({ model: device.model, state: device.state })) },
+      selectedDevice: selectedDevice ? { model: selectedDevice.model, product: selectedDevice.product, state: selectedDevice.state } : null,
+      health: health ?? null,
+      appInventory: inventory ? { total: inventory.apps.length, user: inventory.apps.filter(item => item.category === 'user').length, system: inventory.apps.filter(item => item.category === 'system').length, unknown: inventory.apps.filter(item => item.category === 'unknown').length, scannedAt: inventory.scannedAt } : null,
+      debloatReview: { databaseSource: debloatDatabaseSource, databaseSize: debloatDatabaseSize, recommendations: debloatResults.length, protected: debloatResults.filter(item => item.status === 'protected').length },
+      storage: storageReport ?? null,
+      advancedStorage: advancedStorage ? { scannedFiles: advancedStorage.scannedFiles, categories: advancedStorage.categories, largeFiles: advancedStorage.largeFiles.length, verifiedDuplicateGroups: advancedStorage.duplicateGroups.length, temporaryCandidates: advancedStorage.tempCandidates.length, scannedAt: advancedStorage.scannedAt } : null,
+      recentActivity: activity.slice(0, 50),
+      limitations: ['Only data already scanned in this app is included.', 'Android OEM permissions may limit reported information.', 'This report does not contain private app data or file contents.']
+    };
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = 'mifask-device-diagnostics-' + new Date().toISOString().slice(0,10) + '.json';
+    document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+    recordActivity('Diagnostics report exported', 'Exported device status, scan summaries and recent activity');
+  }, [scan, devices, selectedDevice, health, inventory, debloatDatabaseSource, debloatDatabaseSize, debloatResults, storageReport, advancedStorage, activity, recordActivity]);
+
   const exportInventoryReport = useCallback(() => {
     if (!inventory) return;
     const rows = [
@@ -620,6 +645,23 @@ function App() {
             </section>
           )}
 
+
+          {active === 'Diagnostics & reports' && (
+            <section className="device-tools-panel">
+              <div className="section-row"><div><h2>Diagnostics &amp; reports</h2><p>Review what has been scanned and export a local diagnostic snapshot.</p></div>
+                <button className="primary-button" onClick={exportDiagnosticsReport}><Download size={14}/> Export diagnostics (JSON)</button>
+              </div>
+              <div className="diagnostic-grid">
+                <article><b>ADB availability</b><strong>{scan?.adbAvailable ? 'Available' : 'Not confirmed'}</strong><small>{scan?.message ?? 'Run a device scan to check Android Platform Tools.'}</small></article>
+                <article><b>Connected devices</b><strong>{devices.length}</strong><small>Authorised or detected devices in the current session</small></article>
+                <article><b>App inventory</b><strong>{inventory ? inventory.apps.length + ' packages' : 'Not scanned'}</strong><small>{inventory ? 'Last scan: ' + inventory.scannedAt : 'Scan installed apps to populate this report.'}</small></article>
+                <article><b>Device health</b><strong>{health ? 'Collected' : 'Not scanned'}</strong><small>{health ? 'Battery, OS and storage details where Android exposes them.' : 'Run the device health scan from the dashboard.'}</small></article>
+                <article><b>UAD-ng intelligence</b><strong>{debloatDatabaseSource ? 'Available' : 'Not loaded'}</strong><small>{debloatDatabaseSource ? debloatDatabaseSize.toLocaleString() + ' database entries · ' + debloatDatabaseSource : 'Load debloat recommendations to include this data.'}</small></article>
+                <article><b>Storage analysis</b><strong>{advancedStorage ? advancedStorage.scannedFiles.toLocaleString() + ' files' : storageReport ? 'Basic scan complete' : 'Not scanned'}</strong><small>Only already collected storage results are included in the report.</small></article>
+              </div>
+              <div className="device-tool-card"><div className="device-tool-heading"><ShieldCheck size={20}/><div><b>Privacy and diagnostic scope</b><p>The report is generated locally on this PC. It includes device metadata, scan summaries and recent app activity. It does not upload the report or include file contents, private app data, passwords or personal documents.</p></div></div></div>
+            </section>
+          )}
           {active === 'Activity history' && (
             <section className="activity-panel">
               <div className="section-row">
