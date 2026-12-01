@@ -592,8 +592,24 @@ pub fn get_advanced_storage_report(serial: &str) -> Result<AdvancedStorageReport
     let categories = totals.into_iter().map(|(name,(bytes,files))| StorageCategory { name: name.into(), size_mb: bytes as f64 / 1_048_576.0, files }).collect();
     large_files.sort_by(|a,b| b.size_mb.total_cmp(&a.size_mb));
     large_files.truncate(100);
-    let duplicate_groups = sizes.into_iter().filter(|(_,paths)| paths.len()>1).map(|(bytes,paths)| DuplicateGroup { size_mb: bytes as f64 / 1_048_576.0, paths, verified: false }).take(100).collect();
-    Ok(AdvancedStorageReport { device_serial: serial.into(), categories, large_files, duplicate_groups, temp_candidates, scanned_files: files.len(), scanned_at: chrono_free_timestamp(), message: "Read-only scan of shared storage completed. Duplicate candidates are grouped by equal file size and are not confirmed identical.".into() })
+    let mut duplicate_groups = Vec::new();
+    for (bytes, paths) in sizes.into_iter().filter(|(_, paths)| paths.len() > 1).take(100) {
+        let mut hashes: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for path in paths.into_iter().take(20) {
+            let quoted = format!("'{}'", path.replace("'", "'\\''"));
+            if let Ok(output) = adb_for(serial, &["sha256sum", &quoted]) {
+                if let Some(hash) = output.split_whitespace().next() {
+                    if hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+                        hashes.entry(hash.to_ascii_lowercase()).or_default().push(path);
+                    }
+                }
+            }
+        }
+        for (_, matching_paths) in hashes.into_iter().filter(|(_, matching)| matching.len() > 1) {
+            duplicate_groups.push(DuplicateGroup { size_mb: bytes as f64 / 1_048_576.0, paths: matching_paths, verified: true });
+        }
+    }
+    Ok(AdvancedStorageReport { device_serial: serial.into(), categories, large_files, duplicate_groups, temp_candidates, scanned_files: files.len(), scanned_at: chrono_free_timestamp(), message: "Read-only scan of shared storage completed. Duplicate groups are verified by SHA-256 where the device supports sha256sum; groups are limited to same-size candidates.".into() })
 }
 
 /// Delete only individually previewed temporary download files under /sdcard/Download.
