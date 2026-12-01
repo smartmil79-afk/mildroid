@@ -54,3 +54,19 @@ export async function scanStorage(serial: string): Promise<StorageReport> {
 export async function trimAppCaches(serial: string, targetFreeMb = 512): Promise<string> {
   return invoke<string>('trim_android_app_caches', { serial, targetFreeMb, confirmed: true });
 }
+
+export type StorageCategory = { name: string; sizeMb: number; files: number };
+export type StorageFile = { path: string; sizeMb: number };
+export type DuplicateGroup = { sizeMb: number; paths: string[]; verified: boolean };
+export type TempCandidate = { path: string; sizeMb: number };
+export type AdvancedStorageReport = {
+  deviceSerial: string; categories: StorageCategory[]; largeFiles: StorageFile[];
+  duplicateGroups: DuplicateGroup[]; tempCandidates: TempCandidate[];
+  scannedFiles: number; scannedAt: string; message: string;
+};
+export async function scanAdvancedStorage(serial: string): Promise<AdvancedStorageReport> {
+  return invoke<AdvancedStorageReport>('get_advanced_android_storage_report', { serial });
+}
+export async function cleanupTempFiles(serial: string, paths: string[]): Promise<string> {
+  return invoke<string>('cleanup_android_temp_files', { serial, paths, confirmed: true });
+}
