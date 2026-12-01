@@ -431,7 +431,7 @@ function App() {
   const loadHealth = useCallback(async () => {
     if (!selectedDevice) { setError('Connect and authorise an Android device before running diagnostics.'); return; }
     setHealthBusy(true); setError('');
-    try { setHealth(await scanDeviceHealth(selectedDevice.serial)); recordActivity('Device diagnostics', `Read-only diagnostics completed for ${selectedDevice.model || 'Android device'}`); }
+    try { const sample = await scanDeviceHealth(selectedDevice.serial); setHealth(sample); setHealthHistory(previous => [{ ...sample }, ...previous.filter(item => item.deviceSerial !== sample.deviceSerial || item.scannedAt !== sample.scannedAt)].slice(0, 100)); recordActivity('Device diagnostics', `Read-only diagnostics completed for ${selectedDevice.model || 'Android device'}`); }
     catch (e) { setError(`Device diagnostics failed: ${String(e)}`); }
     finally { setHealthBusy(false); }
   }, [selectedDevice, recordActivity]);
