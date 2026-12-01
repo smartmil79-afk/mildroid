@@ -47,7 +47,8 @@ fn list_fastboot_android_devices() -> FastbootScan {
 fn reboot_android_device_mode(serial: String, target: String, confirmed: bool) -> Result<String, String> {
     reboot_android_device(&serial, &target, confirmed)
 }
-\n#[cfg_attr(mobile, tauri::mobile_entry_point)]
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -57,7 +58,9 @@ pub fn run() {
             get_android_device_health,
             open_android_app_settings,
             disable_android_user_package,
-            restore_android_user_package
+            restore_android_user_package,
+            list_fastboot_android_devices,
+            reboot_android_device_mode
         ])
         .run(tauri::generate_context!())
         .expect("error while running MIFASK Android Cleaner");
