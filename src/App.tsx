@@ -153,15 +153,19 @@ function App() {
   // Discover devices automatically only until the first authorised phone is found.
   // Once connected, stop the polling timer; the user can rescan manually to detect
   // another device or a reconnection. This avoids repeated ADB calls during app work.
+  const connected = devices.filter((device) => device.state === 'device');
+  const hasConnectedDeviceRef = useRef(false);
+  hasConnectedDeviceRef.current = connected.length > 0;
+
+  // Keep one polling timer. Do not depend on devices here: refresh updates devices,
+  // so including devices would restart this effect and immediately rescan forever.
   useEffect(() => {
     void refresh();
-    if (devices.some(device => device.state === 'device')) return;
     const timer = window.setInterval(() => {
-      if (!refreshInFlightRef.current) void refresh();
+      if (!hasConnectedDeviceRef.current && !refreshInFlightRef.current) void refresh();
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [refresh, devices]);
-  const connected = devices.filter((device) => device.state === 'device');
+  }, [refresh]);
   const selectedDevice = connected.find((device) => device.serial === selectedSerial) ?? connected[0];
 
   useEffect(() => {
@@ -223,7 +227,7 @@ function App() {
     try {
       const result = await scanInstalledApps(target.serial);
       setInventory(result);
-      try { setHealth(await scanDeviceHealth(target.serial)); } catch { setHealth(null); }
+      setHealth(null);
       recordActivity('App inventory scan', `${result.apps.length} package(s) inspected on ${target.model || 'Android device'}`);
       setDebloatMessage('');
       try {
