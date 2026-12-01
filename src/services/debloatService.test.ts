@@ -9,6 +9,13 @@ describe('UAD database validation', () => {
     expect(isValidUadDatabase({ 'com.example.app': { description: 'Example', removal: 'Recommended' } })).toBe(true);
   });
 
+  it('accepts valid single-segment identifiers used by the upstream UAD-ng list', () => {
+    expect(isValidUadDatabase({
+      androidhnext: { description: 'Vendor framework component', removal: 'Unsafe' },
+      androidzte: { description: 'Vendor framework component', removal: 'Unsafe' },
+    })).toBe(true);
+  });
+
   it('decodes the GitHub Contents API base64 payload as UTF-8 JSON', () => {
     const payload = {
       encoding: 'base64',
