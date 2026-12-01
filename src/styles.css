@@ -129,3 +129,14 @@
 .samsung-package-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:10px;max-height:180px;overflow:auto}
 .samsung-package-list code{font-size:9px;padding:6px 7px;border-radius:5px;background:var(--panel);overflow-wrap:anywhere;color:var(--text)}
 @media(max-width:760px){.samsung-guidance{padding:12px}.samsung-package-list{grid-template-columns:1fr}}
+
+.device-tools-panel{display:grid;gap:16px}
+.device-tool-card{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:18px;box-shadow:var(--shadow)}
+.device-tool-heading{display:flex;align-items:flex-start;gap:12px;color:var(--cyan);margin-bottom:14px}
+.device-tool-heading b{font:700 14px Manrope,sans-serif;color:var(--text)}
+.device-tool-heading p{font-size:11px;color:var(--muted);line-height:1.6;margin:5px 0 0}
+.device-tool-actions{display:flex;gap:9px;flex-wrap:wrap}
+.fastboot-results{margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--panel-2);display:grid;gap:8px;font-size:11px}
+.fastboot-results code{color:var(--cyan);overflow-wrap:anywhere}
+.fastboot-results p{margin:0;color:var(--muted);font-size:10px}
+@media(max-width:760px){.device-tool-card{padding:12px}.device-tool-actions{display:grid}.device-tool-actions button{width:100%}}
