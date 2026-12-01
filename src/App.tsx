@@ -24,6 +24,7 @@ const nav = [
   { label: 'Activity history', icon: Clock3 },
   { label: 'Settings', icon: Settings },
   { label: 'Privacy & permissions', icon: ShieldCheck },
+  { label: 'Health monitoring', icon: Activity },
 ];
 
 function App() {
@@ -59,6 +60,10 @@ function App() {
   const [selectedSerial, setSelectedSerial] = useState('');
   const [health, setHealth] = useState<DeviceHealth | null>(null);
   const [healthBusy, setHealthBusy] = useState(false);
+  const [monitoringEnabled, setMonitoringEnabled] = useState(false);
+  const [monitorInterval, setMonitorInterval] = useState<number>(60);
+  const [healthHistory, setHealthHistory] = useState<DeviceHealth[]>(() => { try { const saved = JSON.parse(localStorage.getItem('mifask-health-history') || '[]'); return Array.isArray(saved) ? saved.slice(0, 100) : []; } catch { return []; } });
+  const monitorInFlightRef = useRef(false);
   const [fastbootState, setFastbootState] = useState<{ available: boolean; serials: string[]; message: string } | null>(null);
   const [deviceToolBusy, setDeviceToolBusy] = useState(false);
   const [deviceToolMessage, setDeviceToolMessage] = useState('');
@@ -426,12 +431,44 @@ function App() {
   const loadHealth = useCallback(async () => {
     if (!selectedDevice) { setError('Connect and authorise an Android device before running diagnostics.'); return; }
     setHealthBusy(true); setError('');
-    try { setHealth(await scanDeviceHealth(selectedDevice.serial)); recordActivity('Device diagnostics', `Read-only diagnostics completed for ${selectedDevice.model || 'Android device'}`); }
+    try { const sample = await scanDeviceHealth(selectedDevice.serial); setHealth(sample); setHealthHistory(previous => [{ ...sample }, ...previous.filter(item => item.deviceSerial !== sample.deviceSerial || item.scannedAt !== sample.scannedAt)].slice(0, 100)); recordActivity('Device diagnostics', `Read-only diagnostics completed for ${selectedDevice.model || 'Android device'}`); }
     catch (e) { setError(`Device diagnostics failed: ${String(e)}`); }
     finally { setHealthBusy(false); }
   }, [selectedDevice, recordActivity]);
 
-  useEffect(() => { setHealth(null); }, [selectedSerial]);
+  useEffect(() => { setHealth(null); setMonitoringEnabled(false); }, [selectedSerial]);
+
+  useEffect(() => { localStorage.setItem('mifask-health-history', JSON.stringify(healthHistory.slice(0, 100))); }, [healthHistory]);
+
+  const collectHealthSample = useCallback(async () => {
+    const target = selectedDevice;
+    if (!target || monitorInFlightRef.current) return;
+    monitorInFlightRef.current = true;
+    try {
+      const sample = await scanDeviceHealth(target.serial);
+      setHealth(sample);
+      setHealthHistory(previous => [{ ...sample }, ...previous.filter(item => item.deviceSerial !== sample.deviceSerial || item.scannedAt !== sample.scannedAt)].slice(0, 100));
+    } catch (e) { setError('Health monitoring paused: ' + String(e)); setMonitoringEnabled(false); }
+    finally { monitorInFlightRef.current = false; }
+  }, [selectedDevice]);
+
+  useEffect(() => {
+    if (!monitoringEnabled || !selectedDevice) return;
+    void collectHealthSample();
+    const timer = window.setInterval(() => { void collectHealthSample(); }, monitorInterval * 1000);
+    return () => window.clearInterval(timer);
+  }, [monitoringEnabled, monitorInterval, selectedDevice, collectHealthSample]);
+
+  const exportHealthHistory = useCallback(() => {
+    const rows = [['Device serial','Model','Battery %','Battery status','Battery temp C','Storage used %','Storage free GB','Security patch','Scanned at'], ...healthHistory.map(item => [item.deviceSerial,item.model ?? '',item.batteryLevel ?? '',item.batteryStatus ?? '',item.batteryTemperatureC ?? '',item.storageUsedPercent ?? '',item.storageFreeGb ?? '',item.securityPatch ?? '',item.scannedAt])];
+    const csv = rows.map(row => row.map(value => '"' + String(value).replace(/"/g,'""') + '"').join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' }); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'mifask-health-history.csv'; document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+  }, [healthHistory]);
+
+  const clearHealthHistory = useCallback(() => {
+    if (!window.confirm('Clear locally saved device health history? This does not change the connected phone.')) return;
+    setHealthHistory([]); localStorage.removeItem('mifask-health-history');
+  }, []);
 
 
   const exportHealthReport = useCallback(() => {
@@ -807,6 +844,16 @@ function App() {
           )}
 
 
+          {active === 'Health monitoring' && (
+            <section className="device-tools-panel">
+              <div className="section-row"><div><h2>Device health monitoring</h2><p>Collect local, read-only health snapshots for the selected authorised Android device.</p></div><div className="inventory-actions"><select className="device-picker" aria-label="Monitoring interval" value={monitorInterval} onChange={e => setMonitorInterval(Number(e.target.value))}><option value={30}>Every 30 seconds</option><option value={60}>Every 1 minute</option><option value={300}>Every 5 minutes</option></select><button className={monitoringEnabled ? 'subtle-button' : 'primary-button'} disabled={!selectedDevice || healthBusy} onClick={() => setMonitoringEnabled(value => !value)}>{monitoringEnabled ? 'Stop monitoring' : 'Start monitoring'}</button></div></div>
+              <div className="backup-notice"><Activity size={18}/><div><b>{monitoringEnabled ? 'Monitoring active' : 'Monitoring stopped'}</b><p>{selectedDevice ? 'Target: ' + (selectedDevice.model || selectedDevice.serial) + '. Sampling runs only while monitoring is enabled and the device remains connected.' : 'Connect and authorise a phone before starting monitoring.'} Monitoring uses ADB snapshots; it is not a continuous hardware sensor or benchmark.</p></div></div>
+              <div className="diagnostic-grid"><article><b>Latest battery</b><strong>{health?.batteryLevel == null ? '—' : health.batteryLevel + '%'}</strong><small>{health?.batteryStatus || 'No reading yet'}</small></article><article><b>Battery temperature</b><strong>{health?.batteryTemperatureC == null ? '—' : health.batteryTemperatureC.toFixed(1) + ' °C'}</strong><small>Device-reported value</small></article><article><b>Storage used</b><strong>{health?.storageUsedPercent == null ? '—' : health.storageUsedPercent.toFixed(1) + '%'}</strong><small>{health?.storageFreeGb == null ? 'Free space unavailable' : health.storageFreeGb.toFixed(1) + ' GB free'}</small></article><article><b>Saved samples</b><strong>{healthHistory.length}</strong><small>Up to 100 recent local samples across devices</small></article></div>
+              <div className="section-row"><div><h3>Monitoring history</h3><p>Stored locally on this PC. No telemetry upload.</p></div><div className="inventory-actions"><button className="subtle-button" onClick={exportHealthHistory} disabled={!healthHistory.length}><Download size={14}/> Export CSV</button><button className="subtle-button" onClick={clearHealthHistory} disabled={!healthHistory.length}><Trash2 size={14}/> Clear history</button></div></div>
+              {healthHistory.length ? <div className="activity-list">{healthHistory.filter(item => !selectedDevice || item.deviceSerial === selectedDevice.serial).slice(0, 30).map((item,index) => <article className="activity-row" key={item.deviceSerial + item.scannedAt + index}><div><b>{item.model || item.deviceSerial}</b><small>{new Date(Number(item.scannedAt) * 1000).toLocaleString()} · Battery {item.batteryLevel == null ? '—' : item.batteryLevel + '%'} · {item.batteryStatus || 'status unknown'}</small></div><span>{item.storageUsedPercent == null ? 'Storage —' : item.storageUsedPercent.toFixed(1) + '% used'}{item.batteryTemperatureC == null ? '' : ' · ' + item.batteryTemperatureC.toFixed(1) + ' °C'}</span></article>)}</div> : <div className="health-empty"><Activity size={18}/><span>No health samples saved yet. Run diagnostics or start monitoring.</span></div>}
+              <p className="inventory-footnote">Readings depend on what Android and the device manufacturer expose over ADB. This feature does not measure CPU/GPU benchmark performance, battery capacity/health percentage, or diagnose hardware faults.</p>
+            </section>
+          )}
           {active === 'Diagnostics & reports' && (
             <section className="device-tools-panel">
               <div className="section-row"><div><h2>Diagnostics &amp; reports</h2><p>Review what has been scanned and export a local diagnostic snapshot.</p></div>
