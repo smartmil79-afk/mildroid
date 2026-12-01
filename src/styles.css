@@ -148,3 +148,13 @@
 .storage-volume span,.storage-volume small{font-size:10px;color:var(--muted)}
 .storage-meter{height:8px;border-radius:99px;background:var(--line);overflow:hidden}
 .storage-meter i{display:block;height:100%;border-radius:99px;background:var(--cyan);max-width:100%}
+
+.storage-category-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin:12px 0 20px}
+.storage-category{display:grid;gap:5px;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--panel-2)}
+.storage-category b,.storage-category small{font-size:11px;color:var(--muted)}
+.storage-category strong{font-size:17px;color:var(--text)}
+.storage-file-list{display:grid;gap:7px;margin:10px 0 18px;max-height:360px;overflow:auto}
+.storage-file-list>div,.storage-file-list>label{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px;border:1px solid var(--line);border-radius:7px;background:var(--panel-2);font-size:11px}
+.storage-file-list code{flex:1;min-width:180px;overflow-wrap:anywhere;color:var(--text)}
+.storage-file-list small{width:100%;overflow-wrap:anywhere;color:var(--muted)}
+.storage-file-list label input{accent-color:var(--cyan)}
