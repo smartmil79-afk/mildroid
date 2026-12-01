@@ -17,7 +17,8 @@ const nav = [
   { label: 'Connected devices', icon: Smartphone },
   { label: 'App manager', icon: AppWindow },
   { label: 'Debloat recommendations', icon: ListChecks },
-  { label: 'Device tools', icon: Terminal },\n  { label: 'Backup & restore', icon: Database },
+  { label: 'Device tools', icon: Terminal },
+  { label: 'Backup & restore', icon: Database },
   { label: 'Activity history', icon: Clock3 },
   { label: 'Settings', icon: Settings },
 ];
