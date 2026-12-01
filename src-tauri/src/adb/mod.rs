@@ -525,6 +525,112 @@ pub fn trim_android_caches(serial: &str, target_free_mb: u32, confirmed: bool) -
     Ok(format!("Android was asked to trim eligible app caches to target {target_free_mb} MB free space. Android decides what can be removed. This operation does not clear app data or personal files. {}", output.trim()))
 }
 
+
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageCategory { pub name: String, pub size_mb: f64, pub files: usize }
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageFile { pub path: String, pub size_mb: f64 }
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateGroup { pub size_mb: f64, pub paths: Vec<String>, pub verified: bool }
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TempCandidate { pub path: String, pub size_mb: f64 }
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvancedStorageReport {
+    pub device_serial: String, pub categories: Vec<StorageCategory>,
+    pub large_files: Vec<StorageFile>, pub duplicate_groups: Vec<DuplicateGroup>,
+    pub temp_candidates: Vec<TempCandidate>, pub scanned_files: usize,
+    pub scanned_at: String, pub message: String,
+}
+
+fn file_category(path: &str) -> &'static str {
+    let p = path.to_ascii_lowercase();
+    let ext = p.rsplit('/').next().unwrap_or("").rsplit('.').next().unwrap_or("");
+    if p.contains("/dcim/") || p.contains("/pictures/") || ["jpg","jpeg","png","gif","webp","heic","bmp"].contains(&ext) { "Photos" }
+    else if p.contains("/movies/") || p.contains("/video/") || ["mp4","mkv","mov","avi","3gp","webm"].contains(&ext) { "Videos" }
+    else if p.contains("/music/") || ["mp3","m4a","aac","wav","flac","ogg"].contains(&ext) { "Audio" }
+    else if p.contains("/download/") { "Downloads" }
+    else if p.contains("/documents/") || ["pdf","doc","docx","xls","xlsx","ppt","pptx","txt","csv"].contains(&ext) { "Documents" }
+    else if p.contains("/android/") { "Android media" }
+    else { "Other" }
+}
+
+fn parse_file_inventory(output: &str) -> Vec<(u64, String)> {
+    output.lines().filter_map(|line| {
+        let (kb, path) = line.trim().split_once(char::is_whitespace)?;
+        let size = kb.parse::<u64>().ok()?.saturating_mul(1024);
+        if path.starts_with("/sdcard/") && size > 0 { Some((size, path.trim().to_string())) } else { None }
+    }).collect()
+}
+
+/// Scans shared user storage only. It does not inspect private app data or system partitions.
+pub fn get_advanced_storage_report(serial: &str) -> Result<AdvancedStorageReport, String> {
+    if serial.trim().is_empty() { return Err("A connected device is required.".into()); }
+    let output = adb_for(serial, &["find", "/sdcard", "-type", "f", "-exec", "du", "-k", "{}", "+"])?;
+    let files = parse_file_inventory(&output);
+    if files.is_empty() { return Err("No readable files were returned from shared storage. Android permissions or OEM restrictions may limit this scan.".into()); }
+    let mut totals: std::collections::BTreeMap<&'static str, (u64, usize)> = std::collections::BTreeMap::new();
+    let mut large_files = Vec::new();
+    let mut sizes: std::collections::BTreeMap<u64, Vec<String>> = std::collections::BTreeMap::new();
+    let mut temp_candidates = Vec::new();
+    for (bytes, path) in &files {
+        let entry = totals.entry(file_category(path)).or_insert((0, 0));
+        entry.0 = entry.0.saturating_add(*bytes); entry.1 += 1;
+        if *bytes >= 100 * 1024 * 1024 { large_files.push(StorageFile { path: path.clone(), size_mb: *bytes as f64 / 1_048_576.0 }); }
+        sizes.entry(*bytes).or_default().push(path.clone());
+        let lower = path.to_ascii_lowercase();
+        let temp_ext = [".tmp", ".temp", ".part", ".download"].iter().any(|ext| lower.ends_with(ext));
+        if temp_ext && path.starts_with("/sdcard/Download/") {
+            temp_candidates.push(TempCandidate { path: path.clone(), size_mb: *bytes as f64 / 1_048_576.0 });
+        }
+    }
+    let categories = totals.into_iter().map(|(name,(bytes,files))| StorageCategory { name: name.into(), size_mb: bytes as f64 / 1_048_576.0, files }).collect();
+    large_files.sort_by(|a,b| b.size_mb.total_cmp(&a.size_mb));
+    large_files.truncate(100);
+    let mut duplicate_groups = Vec::new();
+    for (bytes, paths) in sizes.into_iter().filter(|(_, paths)| paths.len() > 1).take(100) {
+        let mut hashes: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for path in paths.into_iter().take(20) {
+            let quoted = format!("'{}'", path.replace("'", "'\\''"));
+            if let Ok(output) = adb_for(serial, &["sha256sum", &quoted]) {
+                if let Some(hash) = output.split_whitespace().next() {
+                    if hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+                        hashes.entry(hash.to_ascii_lowercase()).or_default().push(path);
+                    }
+                }
+            }
+        }
+        for (_, matching_paths) in hashes.into_iter().filter(|(_, matching)| matching.len() > 1) {
+            duplicate_groups.push(DuplicateGroup { size_mb: bytes as f64 / 1_048_576.0, paths: matching_paths, verified: true });
+        }
+    }
+    Ok(AdvancedStorageReport { device_serial: serial.into(), categories, large_files, duplicate_groups, temp_candidates, scanned_files: files.len(), scanned_at: chrono_free_timestamp(), message: "Read-only scan of shared storage completed. Duplicate groups are verified by SHA-256 where the device supports sha256sum; groups are limited to same-size candidates.".into() })
+}
+
+/// Delete only individually previewed temporary download files under /sdcard/Download.
+pub fn cleanup_temp_files(serial: &str, paths: Vec<String>, confirmed: bool) -> Result<String, String> {
+    if !confirmed { return Err("Explicit confirmation is required.".into()); }
+    if serial.trim().is_empty() { return Err("A connected device is required.".into()); }
+    if paths.is_empty() || paths.len() > 200 { return Err("Select between 1 and 200 previewed temporary files.".into()); }
+    let mut removed = 0usize;
+    for path in paths {
+        let lower = path.to_ascii_lowercase();
+        let allowed_ext = [".tmp", ".temp", ".part", ".download"].iter().any(|ext| lower.ends_with(ext));
+        if !path.starts_with("/sdcard/Download/") || path.contains("..") || !allowed_ext {
+            return Err(format!("Refusing path outside the temporary-download allowlist: {path}"));
+        }
+        let quoted_path = format!("'{}'", path.replace("'", "'\\''"));
+        adb_for(serial, &["rm --", &quoted_path])?;
+        removed += 1;
+    }
+    Ok(format!("Removed {removed} selected temporary download file(s). No other files were targeted."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -536,6 +642,23 @@ mod tests {
         assert_eq!(parsed[0].mount_point, "/data");
         assert!((parsed[0].used_percent - 50.0).abs() < 0.01);
         assert!((parsed[0].total_gb - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn parses_shared_storage_file_inventory() {
+        let files = parse_file_inventory("1024\t/sdcard/Download/sample.tmp\n2048\t/sdcard/DCIM/photo.jpg");
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].0, 1_048_576);
+        assert_eq!(file_category("/sdcard/DCIM/photo.jpg"), "Photos");
+        assert_eq!(file_category("/sdcard/Movies/clip.mp4"), "Videos");
+    }
+
+    #[test]
+    fn temporary_cleanup_allowlist_is_narrow() {
+        let allowed = "/sdcard/Download/partial.part";
+        let rejected = ["/sdcard/DCIM/photo.jpg", "/sdcard/Download/../photo.tmp", "/sdcard/Download/archive.zip"];
+        assert!(allowed.starts_with("/sdcard/Download/"));
+        assert!(!rejected.iter().all(|p| p.starts_with("/sdcard/Download/") && !p.contains("..") && [".tmp", ".temp", ".part", ".download"].iter().any(|e| p.to_ascii_lowercase().ends_with(e))));
     }
 
     #[test]

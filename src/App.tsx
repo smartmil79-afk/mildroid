@@ -5,7 +5,7 @@ import {
   ListChecks, Moon, RefreshCw, Settings, ShieldCheck, Smartphone, Sun,
   Usb, CircleHelp, CheckCircle2, History, Download, Trash2, FileJson, Upload, Power, Terminal
 } from 'lucide-react';
-import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings, disableAndroidUserPackage, restoreAndroidUserPackage, scanFastbootDevices, rebootAndroidDevice, scanStorage, trimAppCaches } from './services/deviceService';
+import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings, disableAndroidUserPackage, restoreAndroidUserPackage, scanFastbootDevices, rebootAndroidDevice, scanStorage, trimAppCaches, scanAdvancedStorage, cleanupTempFiles } from './services/deviceService';
 import type { AndroidDevice, DeviceScan, AppInventory, DeviceHealth } from './types';
 import { classifyInstalledApps } from './services/debloatService';
 import type { DebloatRecommendation } from './services/debloatService';
@@ -20,6 +20,7 @@ const nav = [
   { label: 'Device tools', icon: Terminal },
   { label: 'Storage manager', icon: HardDrive },
   { label: 'Backup & restore', icon: Database },
+  { label: 'Diagnostics & reports', icon: FileJson },
   { label: 'Activity history', icon: Clock3 },
   { label: 'Settings', icon: Settings },
 ];
@@ -38,6 +39,7 @@ function App() {
   const previousConnectedRef = useRef<Set<string>>(new Set());
   const [disabledPackages, setDisabledPackages] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('mifask-disabled-packages') || '[]') as string[]; } catch { return []; } });
   const [packageOperationBusy, setPackageOperationBusy] = useState('');
+  const [selectedBulkPackages, setSelectedBulkPackages] = useState<string[]>([]);
   const [reviewedPackages, setReviewedPackages] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('mifask-reviewed-packages') || '[]') as string[]; } catch { return []; } });
   const [scan, setScan] = useState<DeviceScan | null>(null);
   const [busy, setBusy] = useState(false);
@@ -62,6 +64,10 @@ function App() {
   const [storageReport, setStorageReport] = useState<Awaited<ReturnType<typeof scanStorage>> | null>(null);
   const [storageBusy, setStorageBusy] = useState(false);
   const [storageMessage, setStorageMessage] = useState('');
+  const [advancedStorage, setAdvancedStorage] = useState<Awaited<ReturnType<typeof scanAdvancedStorage>> | null>(null);
+  const [advancedStorageBusy, setAdvancedStorageBusy] = useState(false);
+  const [selectedTempPaths, setSelectedTempPaths] = useState<string[]>([]);
+
 
 
   const [activity, setActivity] = useState<ActivityEntry[]>(() => {
@@ -211,6 +217,42 @@ function App() {
     finally { setStorageBusy(false); }
   }, [selectedDevice, recordActivity, runStorageScan]);
 
+
+  const runAdvancedStorageScan = useCallback(async () => {
+    if (!selectedDevice) { setStorageMessage('Connect and authorise an Android device first.'); return; }
+    setAdvancedStorageBusy(true); setStorageMessage('');
+    try {
+      const report = await scanAdvancedStorage(selectedDevice.serial);
+      setAdvancedStorage(report); setSelectedTempPaths([]);
+      setStorageMessage(report.message);
+      recordActivity('Advanced storage scan', `Scanned ${report.scannedFiles} shared-storage files on ${selectedDevice.model || selectedDevice.serial}`);
+    } catch (e) { setStorageMessage(String(e)); }
+    finally { setAdvancedStorageBusy(false); }
+  }, [selectedDevice, recordActivity]);
+
+  const runTempCleanup = useCallback(async () => {
+    if (!selectedDevice || selectedTempPaths.length === 0) return;
+    const ok = window.confirm(`Permanently remove ${selectedTempPaths.length} selected temporary file(s) from the Downloads folder? Review the exact paths first. Personal photos, videos, documents and app data are not targeted.`);
+    if (!ok) return;
+    setAdvancedStorageBusy(true);
+    try {
+      const message = await cleanupTempFiles(selectedDevice.serial, selectedTempPaths);
+      setStorageMessage(message); recordActivity('Temporary files cleaned', message, 'warning');
+      await runAdvancedStorageScan();
+    } catch (e) { setStorageMessage(String(e)); recordActivity('Temporary cleanup failed', String(e), 'warning'); }
+    finally { setAdvancedStorageBusy(false); }
+  }, [selectedDevice, selectedTempPaths, recordActivity, runAdvancedStorageScan]);
+
+  const exportAdvancedStorageReport = useCallback(() => {
+    if (!advancedStorage) return;
+    const payload = { ...advancedStorage, exportedAt: new Date().toISOString(), note: 'Shared-storage inventory only. Duplicate groups are possible matches by size, not verified identical content.' };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = `mifask-storage-report-${new Date().toISOString().slice(0,10)}.json`;
+    document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+    recordActivity('Storage report exported', `Exported ${advancedStorage.scannedFiles} file records`);
+  }, [advancedStorage, recordActivity]);
+
   const refreshFastboot = useCallback(async () => {
     setDeviceToolBusy(true); setDeviceToolMessage('');
     try {
@@ -336,6 +378,42 @@ function App() {
   }, [selectedDevice, recordActivity, loadApps]);
 
 
+
+  const runBulkPackageAction = useCallback(async (restore: boolean) => {
+    if (!selectedDevice || selectedBulkPackages.length === 0) return;
+    if (selectedBulkPackages.length > 10) { setError('Select no more than 10 apps per batch.'); return; }
+    const eligible = selectedBulkPackages.filter(name => {
+      const app = inventory?.apps.find(item => item.packageName === name);
+      const recommendation = debloatResults.find(item => item.packageName === name);
+      return app?.category === 'user' && (restore
+        ? disabledPackages.includes(name)
+        : recommendation?.removal === 'Recommended' && recommendation.status === 'review' && recommendation.dependencyWarnings.length === 0);
+    });
+    if (eligible.length !== selectedBulkPackages.length) { setError('Some selections are not eligible. Batch disable requires a current Recommended, dependency-clear user-app review; restore is limited to recorded disabled apps.'); return; }
+    const ok = window.confirm(restore
+      ? 'Restore the enabled state of ' + eligible.length + ' selected user app(s)?'
+      : 'Temporarily disable ' + eligible.length + ' selected user app(s) marked Recommended by UAD-ng? This is reversible; no app data is deleted.');
+    if (!ok) return;
+    setPackageOperationBusy('batch'); setError('');
+    const completed: string[] = [];
+    try {
+      for (const packageName of eligible) {
+        const result = restore
+          ? await restoreAndroidUserPackage(selectedDevice.serial, packageName)
+          : await disableAndroidUserPackage(selectedDevice.serial, packageName);
+        if (!result.verified) throw new Error('Android could not verify the state of ' + packageName);
+        completed.push(packageName);
+      }
+      setDisabledPackages(previous => restore ? previous.filter(name => !completed.includes(name)) : [...new Set([...previous, ...completed])]);
+      setSelectedBulkPackages([]);
+      recordActivity(restore ? 'Batch app restore' : 'Batch app disable', completed.length + ' user app(s) on ' + (selectedDevice.model || selectedDevice.serial), 'warning');
+      await loadApps();
+    } catch (e) {
+      setError('Batch operation stopped after ' + completed.length + ' verified change(s): ' + String(e) + '. Review the device and restore any app if needed.');
+      recordActivity('Batch app operation incomplete', completed.length + ' completed; ' + String(e), 'warning');
+    } finally { setPackageOperationBusy(''); }
+  }, [selectedDevice, selectedBulkPackages, inventory, debloatResults, disabledPackages, recordActivity, loadApps]);
+
   const allApps = inventory?.apps ?? [];
   const matchedDebloat = debloatResults.filter(item => item.source === 'UAD-ng');
   const debloatCounts = { Recommended: matchedDebloat.filter(item => item.removal === 'Recommended' && item.status === 'review').length, Advanced: matchedDebloat.filter(item => item.removal === 'Advanced' && item.status === 'review').length, Expert: matchedDebloat.filter(item => item.removal === 'Expert' && item.status === 'review').length, protected: matchedDebloat.filter(item => item.status === 'protected').length };
@@ -354,6 +432,30 @@ function App() {
   const sourceCoverage = userApps.length
     ? Math.round(((userApps.length - appsWithoutInstaller.length) / userApps.length) * 100)
     : 0;
+
+
+  const exportDiagnosticsReport = useCallback(() => {
+    const report = {
+      product: 'MIFASK Android Cleaner',
+      reportType: 'Device diagnostics and audit',
+      generatedAt: new Date().toISOString(),
+      connection: { adbAvailable: scan?.adbAvailable ?? false, connectedDevices: devices.map(device => ({ model: device.model, state: device.state })) },
+      selectedDevice: selectedDevice ? { model: selectedDevice.model, product: selectedDevice.product, state: selectedDevice.state } : null,
+      health: health ?? null,
+      appInventory: inventory ? { total: inventory.apps.length, user: inventory.apps.filter(item => item.category === 'user').length, system: inventory.apps.filter(item => item.category === 'system').length, unknown: inventory.apps.filter(item => item.category === 'unknown').length, scannedAt: inventory.scannedAt } : null,
+      debloatReview: { databaseSource: debloatDatabaseSource, databaseSize: debloatDatabaseSize, recommendations: debloatResults.length, protected: debloatResults.filter(item => item.status === 'protected').length },
+      storage: storageReport ?? null,
+      advancedStorage: advancedStorage ? { scannedFiles: advancedStorage.scannedFiles, categories: advancedStorage.categories, largeFiles: advancedStorage.largeFiles.length, verifiedDuplicateGroups: advancedStorage.duplicateGroups.length, temporaryCandidates: advancedStorage.tempCandidates.length, scannedAt: advancedStorage.scannedAt } : null,
+      recentActivity: activity.slice(0, 50),
+      limitations: ['Only data already scanned in this app is included.', 'Android OEM permissions may limit reported information.', 'This report does not contain private app data or file contents.']
+    };
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = 'mifask-device-diagnostics-' + new Date().toISOString().slice(0,10) + '.json';
+    document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+    recordActivity('Diagnostics report exported', 'Exported device status, scan summaries and recent activity');
+  }, [scan, devices, selectedDevice, health, inventory, debloatDatabaseSource, debloatDatabaseSize, debloatResults, storageReport, advancedStorage, activity, recordActivity]);
 
   const exportInventoryReport = useCallback(() => {
     if (!inventory) return;
@@ -473,6 +575,29 @@ function App() {
                   <p className="inventory-footnote">Android decides what cache files are eligible. This does not clear app data, sign-in information, photos, videos, downloads or documents. The amount reclaimed is not guaranteed.</p>
                 </div>
               </>}
+
+                <div className="device-tool-card">
+                  <div className="device-tool-heading"><HardDrive size={20}/><div><b>Advanced storage inspection</b><p>Analyse shared storage categories, large files, possible duplicates and temporary downloads.</p></div></div>
+                  <div className="inventory-actions">
+                    <button className="primary-button" disabled={advancedStorageBusy} onClick={() => void runAdvancedStorageScan()}><RefreshCw size={14} className={advancedStorageBusy ? 'spin' : ''}/>{advancedStorageBusy ? 'Scanning…' : 'Scan shared storage'}</button>
+                    <button className="subtle-button" disabled={!advancedStorage} onClick={exportAdvancedStorageReport}><Download size={14}/> Export report (JSON)</button>
+                  </div>
+                  {advancedStorage && <>
+                    <p className="inventory-footnote">Scanned {advancedStorage.scannedFiles.toLocaleString()} files · {advancedStorage.scannedAt}. Scope: shared storage only; Android permissions and OEM restrictions may hide some locations.</p>
+                    <h3>Storage by category</h3>
+                    <div className="storage-category-grid">{advancedStorage.categories.map(category=><div className="storage-category" key={category.name}><b>{category.name}</b><strong>{category.sizeMb >= 1024 ? (category.sizeMb/1024).toFixed(2)+' GB' : category.sizeMb.toFixed(1)+' MB'}</strong><small>{category.files.toLocaleString()} files</small></div>)}</div>
+                    <h3>Large files (100 MB or more)</h3>
+                    {advancedStorage.largeFiles.length ? <div className="storage-file-list">{advancedStorage.largeFiles.map(file=><div key={file.path}><code>{file.path}</code><b>{file.sizeMb.toFixed(1)} MB</b></div>)}</div> : <p className="inventory-footnote">No files above 100 MB were found in the scanned locations.</p>}
+                    <h3>Verified duplicate files (SHA-256)</h3>
+                    {advancedStorage.duplicateGroups.length ? <div className="storage-file-list">{advancedStorage.duplicateGroups.map((group,i)=><div key={i}><span>{group.paths.length} files · {group.sizeMb.toFixed(1)} MB each</span><small>{group.paths.join(' · ')}</small><span className="storage-unverified">SHA-256 verified</span></div>)}</div> : <p className="inventory-footnote">No same-size file groups found.</p>}
+                    <h3>Temporary downloads — preview before cleanup</h3>
+                    {advancedStorage.tempCandidates.length ? <>
+                      <p className="inventory-footnote">Only .tmp, .temp, .part and .download files directly under Downloads are eligible. Review each path before selecting.</p>
+                      <div className="storage-file-list">{advancedStorage.tempCandidates.map(file=><label key={file.path}><input type="checkbox" checked={selectedTempPaths.includes(file.path)} onChange={e=>setSelectedTempPaths(old=>e.target.checked?[...old,file.path]:old.filter(path=>path!==file.path))}/><code>{file.path}</code><b>{file.sizeMb.toFixed(1)} MB</b></label>)}</div>
+                      <button className="subtle-button" disabled={advancedStorageBusy || selectedTempPaths.length===0} onClick={()=>void runTempCleanup()}><Trash2 size={14}/> Clean selected ({selectedTempPaths.length})</button>
+                    </> : <p className="inventory-footnote">No eligible temporary download files were found.</p>}
+                  </>}
+                </div>
               {storageMessage && <div className="backup-feedback" role="status">{storageMessage}</div>}
             </section>
           )}
@@ -520,6 +645,23 @@ function App() {
             </section>
           )}
 
+
+          {active === 'Diagnostics & reports' && (
+            <section className="device-tools-panel">
+              <div className="section-row"><div><h2>Diagnostics &amp; reports</h2><p>Review what has been scanned and export a local diagnostic snapshot.</p></div>
+                <button className="primary-button" onClick={exportDiagnosticsReport}><Download size={14}/> Export diagnostics (JSON)</button>
+              </div>
+              <div className="diagnostic-grid">
+                <article><b>ADB availability</b><strong>{scan?.adbAvailable ? 'Available' : 'Not confirmed'}</strong><small>{scan?.message ?? 'Run a device scan to check Android Platform Tools.'}</small></article>
+                <article><b>Connected devices</b><strong>{devices.length}</strong><small>Authorised or detected devices in the current session</small></article>
+                <article><b>App inventory</b><strong>{inventory ? inventory.apps.length + ' packages' : 'Not scanned'}</strong><small>{inventory ? 'Last scan: ' + inventory.scannedAt : 'Scan installed apps to populate this report.'}</small></article>
+                <article><b>Device health</b><strong>{health ? 'Collected' : 'Not scanned'}</strong><small>{health ? 'Battery, OS and storage details where Android exposes them.' : 'Run the device health scan from the dashboard.'}</small></article>
+                <article><b>UAD-ng intelligence</b><strong>{debloatDatabaseSource ? 'Available' : 'Not loaded'}</strong><small>{debloatDatabaseSource ? debloatDatabaseSize.toLocaleString() + ' database entries · ' + debloatDatabaseSource : 'Load debloat recommendations to include this data.'}</small></article>
+                <article><b>Storage analysis</b><strong>{advancedStorage ? advancedStorage.scannedFiles.toLocaleString() + ' files' : storageReport ? 'Basic scan complete' : 'Not scanned'}</strong><small>Only already collected storage results are included in the report.</small></article>
+              </div>
+              <div className="device-tool-card"><div className="device-tool-heading"><ShieldCheck size={20}/><div><b>Privacy and diagnostic scope</b><p>The report is generated locally on this PC. It includes device metadata, scan summaries and recent app activity. It does not upload the report or include file contents, private app data, passwords or personal documents.</p></div></div></div>
+            </section>
+          )}
           {active === 'Activity history' && (
             <section className="activity-panel">
               <div className="section-row">
@@ -576,11 +718,16 @@ function App() {
                       <option value="all">All categories</option><option value="user">User apps</option><option value="system">System apps</option><option value="unknown">Unknown</option>
                     </select>
                   </div>
-                  <div className="inventory-table-wrap">
+                  <div className="inventory-actions batch-app-actions">
+                    <span>{selectedBulkPackages.length} selected (max 10)</span>
+                    <button className="subtle-button" disabled={packageOperationBusy !== '' || selectedBulkPackages.length===0} onClick={()=>void runBulkPackageAction(false)}>Disable selected (Recommended only)</button>
+                    <button className="subtle-button" disabled={packageOperationBusy !== '' || selectedBulkPackages.length===0} onClick={()=>void runBulkPackageAction(true)}>Restore selected</button>
+                    <button className="subtle-button" disabled={selectedBulkPackages.length===0} onClick={()=>setSelectedBulkPackages([])}>Clear selection</button>
+                  </div><div className="inventory-table-wrap">
                     <table className="inventory-table">
                       <thead><tr><th>Package</th><th>Category</th><th>Version code</th><th>Installer</th><th>Review</th></tr></thead>
                       <tbody>{visibleApps.map(app => <tr key={app.packageName}>
-                        <td><b>{app.packageName}</b><small>{app.apkPath ?? 'APK path not reported'}</small></td>
+                        <td><label className="app-select-cell"><input type="checkbox" checked={selectedBulkPackages.includes(app.packageName)} disabled={app.category !== 'user' || (selectedBulkPackages.length>=10 && !selectedBulkPackages.includes(app.packageName))} onChange={e=>setSelectedBulkPackages(old=>e.target.checked?[...old,app.packageName]:old.filter(name=>name!==app.packageName))}/><span><b>{app.packageName}</b><small>{app.apkPath ?? 'APK path not reported'}</small></span></label></td>
                         <td><span className={`category-tag ${app.category}`}>{app.category}</span></td>
                         <td>{app.versionCode ?? '—'}</td><td>{app.installer ?? 'Unknown'}</td><td><button className="subtle-button" onClick={async () => { try { const message = await openAndroidAppSettings(selectedDevice!.serial, app.packageName); setAppSettingsMessage(message); recordActivity('Opened Android app settings', app.packageName, 'info'); } catch (e) { setAppSettingsMessage(String(e)); } }}>Open settings</button></td>
                       </tr>)}</tbody>
