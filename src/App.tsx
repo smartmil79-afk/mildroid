@@ -83,6 +83,88 @@ function App() {
   }, []);
   const backupInputRef = useRef<HTMLInputElement>(null);
   const [backupMessage, setBackupMessage] = useState('');
+  const [backupIntegrity, setBackupIntegrity] = useState('');
+
+  const exportFullBackup = useCallback(async () => {
+    const payload = {
+      format: 'mifask-android-cleaner-backup',
+      version: 2,
+      createdAt: new Date().toISOString(),
+      scope: 'MIFASK application settings, activity history, device inventory metadata and tracked package state only.',
+      settings: { theme },
+      activity: activity.slice(0, 100),
+      deviceSnapshot: inventory ? {
+        deviceSerial: inventory.deviceSerial,
+        scannedAt: inventory.scannedAt,
+        apps: inventory.apps,
+        health: health ?? null,
+        disabledPackages: disabledPackages.filter(name => inventory.apps.some(app => app.packageName === name))
+      } : null
+    };
+    const canonical = JSON.stringify(payload);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+    const checksum = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    const bundle = { ...payload, integrity: { algorithm: 'SHA-256', checksum } };
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = 'mifask-full-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+    recordActivity('Full MIFASK backup exported', 'Created a checksum-verified backup bundle');
+    setBackupIntegrity('SHA-256 checksum created for this backup.');
+    setBackupMessage('Backup exported. It contains MIFASK settings, activity and device inventory metadata only—not private app data or a full phone backup.');
+  }, [theme, activity, inventory, health, disabledPackages, recordActivity]);
+
+  const restoreFullBackup = useCallback(async (file?: File) => {
+    if (!file) return;
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      if (!parsed || typeof parsed !== 'object') throw new Error('The selected file is not a valid backup.');
+      const data = parsed as {
+        format?: unknown; version?: unknown; settings?: { theme?: unknown };
+        activity?: unknown; deviceSnapshot?: { deviceSerial?: unknown; scannedAt?: unknown; apps?: unknown; health?: unknown; disabledPackages?: unknown };
+        integrity?: { algorithm?: unknown; checksum?: unknown };
+      };
+      if (data.format !== 'mifask-android-cleaner-backup' || data.version !== 2 || !data.settings || !data.integrity) throw new Error('Unsupported backup format. Select a MIFASK version 2 backup.');
+      if (data.integrity.algorithm !== 'SHA-256' || typeof data.integrity.checksum !== 'string') throw new Error('Backup integrity metadata is missing or unsupported.');
+      const { integrity, ...payload } = data;
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(payload)));
+      const actual = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+      if (actual !== integrity.checksum) throw new Error('Backup checksum mismatch. The file may be damaged or altered; nothing was restored.');
+      if (data.settings.theme !== 'dark' && data.settings.theme !== 'light') throw new Error('Backup theme setting is invalid.');
+      if (!Array.isArray(data.activity) || data.activity.length > 100) throw new Error('Backup activity history is invalid.');
+      const validActivity = data.activity.every((item: any) => !!item && typeof item.id === 'string' && typeof item.timestamp === 'number' && Number.isFinite(item.timestamp) && typeof item.action === 'string' && typeof item.detail === 'string' && ['success','warning','info'].includes(item.status));
+      if (!validActivity) throw new Error('Backup activity records failed validation.');
+      let restoredInventory: AppInventory | null = null;
+      let restoredHealth: DeviceHealth | null = null;
+      let restoredDisabled: string[] = [];
+      if (data.deviceSnapshot !== null && data.deviceSnapshot !== undefined) {
+        const snapshot = data.deviceSnapshot;
+        if (typeof snapshot.deviceSerial !== 'string' || typeof snapshot.scannedAt !== 'string' || !Array.isArray(snapshot.apps) || snapshot.apps.length > 20000) throw new Error('Device inventory snapshot is invalid.');
+        const validApps = snapshot.apps.every((item: any) => !!item && typeof item.packageName === 'string' && /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(item.packageName) && ['user','system','unknown'].includes(item.category) && (item.apkPath === undefined || typeof item.apkPath === 'string') && (item.installer === undefined || typeof item.installer === 'string') && (item.versionCode === undefined || typeof item.versionCode === 'string'));
+        if (!validApps) throw new Error('One or more app inventory records are invalid.');
+        restoredInventory = { apps: snapshot.apps, deviceSerial: snapshot.deviceSerial, scannedAt: snapshot.scannedAt, message: 'Restored from a local MIFASK metadata backup. This is not a live device scan.' };
+        restoredHealth = snapshot.health && typeof snapshot.health === 'object' ? snapshot.health as DeviceHealth : null;
+        restoredDisabled = Array.isArray(snapshot.disabledPackages) ? snapshot.disabledPackages.filter((name): name is string => typeof name === 'string' && snapshot.apps.some((item: any) => item.packageName === name)) : [];
+      }
+      const confirmed = window.confirm('Restore this checksum-verified MIFASK backup? It will replace local theme, activity history and saved inventory metadata. No Android device settings or app data will be changed.');
+      if (!confirmed) return;
+      setTheme(data.settings.theme);
+      setActivity(data.activity as ActivityEntry[]);
+      setInventory(restoredInventory);
+      setHealth(restoredHealth);
+      setDisabledPackages(restoredDisabled);
+      setBackupIntegrity('SHA-256 checksum verified successfully.');
+      setBackupMessage('MIFASK backup restored. Saved inventory is historical metadata and is not a live device scan.');
+      recordActivity('Full MIFASK backup restored', 'Restored checksum-verified local settings and metadata');
+    } catch (e) {
+      setBackupIntegrity('Backup verification failed.');
+      setBackupMessage(e instanceof Error ? e.message : 'Could not restore this backup.');
+    } finally {
+      if (backupInputRef.current) backupInputRef.current.value = '';
+    }
+  }, [recordActivity]);
+
   const exportSettingsBackup = useCallback(() => {
     const payload = { format: 'mifask-android-cleaner-backup', version: 1, createdAt: new Date().toISOString(), settings: { theme }, activity };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -634,14 +716,15 @@ function App() {
           {active === 'Backup & restore' && (
             <section className="backup-panel">
               <div className="section-row"><div><h2>Local settings backup</h2><p>Protect your MIFASK app preferences and activity history.</p></div></div>
-              <div className="backup-notice"><ShieldCheck size={19}/><div><b>Safe, limited backup</b><p>This feature backs up only the app theme and local activity history. It does not copy phone photos, messages, contacts, accounts, application data or system files.</p></div></div>
+              <div className="backup-notice"><ShieldCheck size={19}/><div><b>Safe, limited backup</b><p>MIFASK backups include app settings, activity history and device inventory metadata. APK and private app-data backup are not included because Android restricts access to those files on ordinary non-rooted devices.</p></div></div>
               <div className="backup-actions">
+                <article className="backup-card"><span className="backup-icon"><Database size={22}/></span><h3>Full MIFASK backup</h3><p>Export settings, activity history, device inventory metadata and tracked package state in one SHA-256 verified JSON backup.</p><button className="primary-button" onClick={()=>void exportFullBackup()}><Download size={15}/> Create full backup</button><button className="subtle-button" onClick={()=>backupInputRef.current?.click()}><Upload size={15}/> Restore full backup</button></article>
                 <article className="backup-card"><span className="backup-icon"><Database size={22}/></span><h3>Device inventory snapshot</h3><p>Save the current package inventory, basic device metadata and MIFASK-tracked disabled packages. This is not a full phone backup.</p><button className="primary-button" onClick={exportDeviceSnapshot} disabled={!inventory}><Download size={15}/> Export device snapshot</button></article>
                 <article className="backup-card"><span className="backup-icon"><FileJson size={22}/></span><h3>Create backup</h3><p>Download a JSON file containing your current theme preference and up to 100 recent activity records.</p><button className="primary-button" onClick={exportSettingsBackup}><Download size={15}/> Export backup</button></article>
-                <article className="backup-card"><span className="backup-icon"><Upload size={22}/></span><h3>Restore backup</h3><p>Choose a MIFASK backup file. The contents are validated and you must confirm before existing local history is replaced.</p><input ref={backupInputRef} type="file" accept="application/json,.json" hidden onChange={e => void importSettingsBackup(e.target.files?.[0])}/><button className="subtle-button" onClick={() => backupInputRef.current?.click()}><Upload size={15}/> Choose backup file</button></article>
+                <article className="backup-card"><span className="backup-icon"><Upload size={22}/></span><h3>Restore backup</h3><p>Choose a MIFASK backup file. The contents are validated and you must confirm before existing local history is replaced.</p><input ref={backupInputRef} type="file" accept="application/json,.json" hidden onChange={e => void restoreFullBackup(e.target.files?.[0])}/><button className="subtle-button" onClick={() => backupInputRef.current?.click()}><Upload size={15}/> Choose backup file</button></article>
               </div>
-              {backupMessage && <div className="backup-feedback" role="status">{backupMessage}</div>}
-              <p className="inventory-footnote">Backup files are not encrypted. Store them somewhere private and do not include them in public repositories.</p>
+              {backupIntegrity && <div className="backup-feedback" role="status">{backupIntegrity}</div>}{backupMessage && <div className="backup-feedback" role="status">{backupMessage}</div>}
+              <p className="inventory-footnote">Backup files are not encrypted; SHA-256 detects accidental or unauthorised changes but does not provide confidentiality. Store them privately. Full phone or private app-data restoration is not supported.</p>
             </section>
           )}
 
