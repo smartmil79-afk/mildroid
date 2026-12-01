@@ -458,6 +458,73 @@ pub fn reboot_android_device(serial: &str, target: &str, confirmed: bool) -> Res
     Ok(format!("Reboot command sent to {serial}. The device may disconnect while entering {target} mode."))
 }
 
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageVolume {
+    pub filesystem: String,
+    pub mount_point: String,
+    pub total_gb: f64,
+    pub used_gb: f64,
+    pub available_gb: f64,
+    pub used_percent: f64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageReport {
+    pub device_serial: String,
+    pub volumes: Vec<StorageVolume>,
+    pub scanned_at: String,
+    pub message: String,
+}
+
+fn parse_storage_volumes(output: &str) -> Vec<StorageVolume> {
+    let mut volumes = Vec::new();
+    for line in output.lines().skip(1) {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        if fields.len() < 6 { continue; }
+        let (Ok(total), Ok(used), Ok(available)) =
+            (fields[1].parse::<f64>(), fields[2].parse::<f64>(), fields[3].parse::<f64>()) else { continue };
+        if total <= 0.0 { continue; }
+        let percent = fields[4].trim_end_matches('%').parse::<f64>().unwrap_or(used / total * 100.0);
+        volumes.push(StorageVolume {
+            filesystem: fields[0].to_string(),
+            mount_point: fields[5].to_string(),
+            total_gb: total / 1_048_576.0,
+            used_gb: used / 1_048_576.0,
+            available_gb: available / 1_048_576.0,
+            used_percent: percent.clamp(0.0, 100.0),
+        });
+    }
+    volumes
+}
+
+/// Read-only storage report. No files are changed.
+pub fn get_storage_report(serial: &str) -> Result<StorageReport, String> {
+    if serial.trim().is_empty() { return Err("A connected device is required.".into()); }
+    let output = adb_for(serial, &["df", "-k"])?;
+    let volumes = parse_storage_volumes(&output);
+    if volumes.is_empty() { return Err("Android did not return readable storage volume information.".into()); }
+    Ok(StorageReport {
+        device_serial: serial.to_string(),
+        volumes,
+        scanned_at: chrono_free_timestamp(),
+        message: "Read-only storage analysis completed. No files or app data were changed.".into(),
+    })
+}
+
+/// Ask Android's package manager to trim app cache files only.
+/// This does not clear app data, photos, downloads, or user documents.
+pub fn trim_android_caches(serial: &str, target_free_mb: u32, confirmed: bool) -> Result<String, String> {
+    if !confirmed { return Err("Explicit confirmation is required.".into()); }
+    if serial.trim().is_empty() { return Err("A connected device is required.".into()); }
+    if !(256..=4096).contains(&target_free_mb) { return Err("Choose a cache trim target between 256 MB and 4096 MB.".into()); }
+    let target = format!("{}M", target_free_mb);
+    let output = adb_for(serial, &["pm", "trim-caches", &target])?;
+    Ok(format!("Android was asked to trim eligible app caches to target {target_free_mb} MB free space. Android decides what can be removed. This operation does not clear app data or personal files. {}", output.trim()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
