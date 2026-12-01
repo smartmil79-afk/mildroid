@@ -158,3 +158,9 @@
 .storage-file-list code{flex:1;min-width:180px;overflow-wrap:anywhere;color:var(--text)}
 .storage-file-list small{width:100%;overflow-wrap:anywhere;color:var(--muted)}
 .storage-file-list label input{accent-color:var(--cyan)}
+
+.batch-app-actions{margin:12px 0;flex-wrap:wrap}
+.batch-app-actions span{font-size:11px;color:var(--muted);margin-right:auto}
+.app-select-cell{display:flex;align-items:flex-start;gap:8px}
+.app-select-cell input{margin-top:3px;accent-color:var(--cyan)}
+.app-select-cell span{display:grid;gap:4px;min-width:0}
