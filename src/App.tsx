@@ -5,7 +5,7 @@ import {
   ListChecks, Moon, RefreshCw, Settings, ShieldCheck, Smartphone, Sun,
   Usb, CircleHelp, CheckCircle2, History, Download, Trash2, FileJson, Upload, Power, Terminal
 } from 'lucide-react';
-import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings, disableAndroidUserPackage, restoreAndroidUserPackage, scanFastbootDevices, rebootAndroidDevice } from './services/deviceService';
+import { scanDevices, scanInstalledApps, scanDeviceHealth, configureAdbPath, openAndroidAppSettings, disableAndroidUserPackage, restoreAndroidUserPackage, scanFastbootDevices, rebootAndroidDevice, scanStorage, trimAppCaches } from './services/deviceService';
 import type { AndroidDevice, DeviceScan, AppInventory, DeviceHealth } from './types';
 import { classifyInstalledApps } from './services/debloatService';
 import type { DebloatRecommendation } from './services/debloatService';
@@ -18,6 +18,7 @@ const nav = [
   { label: 'App manager', icon: AppWindow },
   { label: 'Debloat recommendations', icon: ListChecks },
   { label: 'Device tools', icon: Terminal },
+  { label: 'Storage manager', icon: HardDrive },
   { label: 'Backup & restore', icon: Database },
   { label: 'Activity history', icon: Clock3 },
   { label: 'Settings', icon: Settings },
@@ -58,6 +59,10 @@ function App() {
   const [fastbootState, setFastbootState] = useState<{ available: boolean; serials: string[]; message: string } | null>(null);
   const [deviceToolBusy, setDeviceToolBusy] = useState(false);
   const [deviceToolMessage, setDeviceToolMessage] = useState('');
+  const [storageReport, setStorageReport] = useState<Awaited<ReturnType<typeof scanStorage>> | null>(null);
+  const [storageBusy, setStorageBusy] = useState(false);
+  const [storageMessage, setStorageMessage] = useState('');
+
 
   const [activity, setActivity] = useState<ActivityEntry[]>(() => {
     try { return JSON.parse(localStorage.getItem('mifask-activity') || '[]') as ActivityEntry[]; }
@@ -179,6 +184,32 @@ function App() {
     }
   }, [devices, selectedSerial]);
 
+
+
+  const runStorageScan = useCallback(async () => {
+    if (!selectedDevice) { setStorageMessage('Connect and authorise an Android device first.'); return; }
+    setStorageBusy(true); setStorageMessage('');
+    try {
+      const report = await scanStorage(selectedDevice.serial);
+      setStorageReport(report); setStorageMessage(report.message);
+      recordActivity('Storage analysis', `Read ${report.volumes.length} storage volume(s) from ${selectedDevice.model || selectedDevice.serial}`, 'success');
+    } catch (e) { setStorageMessage(String(e)); }
+    finally { setStorageBusy(false); }
+  }, [selectedDevice, recordActivity]);
+
+  const runCacheTrim = useCallback(async () => {
+    if (!selectedDevice) { setStorageMessage('Connect and authorise an Android device first.'); return; }
+    const ok = window.confirm('Ask Android to trim eligible application cache files to target 512 MB free space? Android chooses which cache files can be removed. App data, photos, downloads and personal files are not targeted.');
+    if (!ok) return;
+    setStorageBusy(true); setStorageMessage('');
+    try {
+      const message = await trimAppCaches(selectedDevice.serial, 512);
+      setStorageMessage(message);
+      recordActivity('Android cache trim requested', message, 'warning');
+      await runStorageScan();
+    } catch (e) { setStorageMessage(String(e)); recordActivity('Cache trim failed', String(e), 'warning'); }
+    finally { setStorageBusy(false); }
+  }, [selectedDevice, recordActivity, runStorageScan]);
 
   const refreshFastboot = useCallback(async () => {
     setDeviceToolBusy(true); setDeviceToolMessage('');
@@ -425,6 +456,26 @@ function App() {
             </section>
           )}
 
+
+
+          {active === 'Storage manager' && (
+            <section className="device-tools-panel">
+              <div className="section-row"><div><h2>Storage analysis &amp; cache cleaning</h2><p>Inspect Android storage and request a safe system-managed cache trim.</p></div>
+                {connected.length > 1 && <select className="device-picker" aria-label="Choose Android device" value={selectedDevice?.serial ?? ''} onChange={e => { setSelectedSerial(e.target.value); setStorageReport(null); }}><option value="" disabled>Select device</option>{connected.map(device => <option key={device.serial} value={device.serial}>{device.model || device.serial}</option>)}</select>}
+              </div>
+              {connected.length === 0 ? <div className="empty-state"><HardDrive size={24}/><h3>No authorised device</h3><p>Connect and authorise an Android phone to inspect storage.</p></div> : <>
+                <div className="device-tool-card"><div className="device-tool-heading"><HardDrive size={20}/><div><b>Storage usage</b><p>Read-only report from Android. Available mounts depend on the device and Android version.</p></div></div>
+                  <button className="primary-button" disabled={storageBusy} onClick={() => void runStorageScan()}><RefreshCw size={14} className={storageBusy ? 'spin' : ''}/> {storageBusy ? 'Analysing…' : 'Analyse storage'}</button>
+                  {storageReport && <div className="storage-volume-list">{storageReport.volumes.map((v,i)=><article className="storage-volume" key={v.mountPoint + i}><div><b>{v.mountPoint}</b><span>{v.usedGb.toFixed(2)} GB used of {v.totalGb.toFixed(2)} GB · {v.availableGb.toFixed(2)} GB free</span></div><div className="storage-meter"><i style={{width:`${v.usedPercent}%`}}/></div><small>{v.usedPercent.toFixed(1)}% used</small></article>)}</div>}
+                </div>
+                <div className="device-tool-card"><div className="device-tool-heading"><Trash2 size={20}/><div><b>System-managed app cache trim</b><p>Ask Android's package manager to trim eligible app caches. This is not a manual file deletion tool.</p></div></div>
+                  <button className="subtle-button" disabled={storageBusy} onClick={() => void runCacheTrim()}><Trash2 size={14}/> Request safe cache trim (512 MB target)</button>
+                  <p className="inventory-footnote">Android decides what cache files are eligible. This does not clear app data, sign-in information, photos, videos, downloads or documents. The amount reclaimed is not guaranteed.</p>
+                </div>
+              </>}
+              {storageMessage && <div className="backup-feedback" role="status">{storageMessage}</div>}
+            </section>
+          )}
 
           {active === 'Device tools' && (
             <section className="device-tools-panel">

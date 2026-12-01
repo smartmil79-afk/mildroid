@@ -40,3 +40,17 @@ export async function scanFastbootDevices(): Promise<FastbootScan> {
 export async function rebootAndroidDevice(serial: string, target: 'system' | 'recovery' | 'bootloader'): Promise<string> {
   return invoke<string>('reboot_android_device_mode', { serial, target, confirmed: true });
 }
+
+export type StorageVolume = {
+  filesystem: string; mountPoint: string; totalGb: number; usedGb: number;
+  availableGb: number; usedPercent: number;
+};
+export type StorageReport = {
+  deviceSerial: string; volumes: StorageVolume[]; scannedAt: string; message: string;
+};
+export async function scanStorage(serial: string): Promise<StorageReport> {
+  return invoke<StorageReport>('get_android_storage_report', { serial });
+}
+export async function trimAppCaches(serial: string, targetFreeMb = 512): Promise<string> {
+  return invoke<string>('trim_android_app_caches', { serial, targetFreeMb, confirmed: true });
+}
