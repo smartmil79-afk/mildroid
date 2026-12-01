@@ -140,3 +140,11 @@
 .fastboot-results code{color:var(--cyan);overflow-wrap:anywhere}
 .fastboot-results p{margin:0;color:var(--muted);font-size:10px}
 @media(max-width:760px){.device-tool-card{padding:12px}.device-tool-actions{display:grid}.device-tool-actions button{width:100%}}
+
+.storage-volume-list{display:grid;gap:12px;margin-top:16px}
+.storage-volume{display:grid;gap:7px;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--panel-2)}
+.storage-volume>div:first-child{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.storage-volume b{font-size:12px;color:var(--text)}
+.storage-volume span,.storage-volume small{font-size:10px;color:var(--muted)}
+.storage-meter{height:8px;border-radius:99px;background:var(--line);overflow:hidden}
+.storage-meter i{display:block;height:100%;border-radius:99px;background:var(--cyan);max-width:100%}
