@@ -415,6 +415,49 @@ pub fn restore_user_package(serial: &str, package_name: &str, confirmation: bool
     run_package_state(serial, package_name, true)
 }
 
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FastbootScan {
+    pub available: bool,
+    pub serials: Vec<String>,
+    pub message: String,
+}
+
+/// Detects devices already in Fastboot mode. This is read-only.
+pub fn list_fastboot_devices() -> FastbootScan {
+    match command_hidden(if cfg!(windows) { "fastboot.exe".to_string() } else { "fastboot".to_string() })
+        .arg("devices").output() {
+        Ok(output) if output.status.success() => {
+            let serials = String::from_utf8_lossy(&output.stdout).lines()
+                .filter_map(|line| line.split_whitespace().next().map(str::to_string))
+                .collect::<Vec<_>>();
+            FastbootScan { available: true, serials, message: "Fastboot device scan completed (read-only).".into() }
+        }
+        Ok(output) => FastbootScan { available: true, serials: vec![], message: String::from_utf8_lossy(&output.stderr).trim().to_string() },
+        Err(_) => FastbootScan { available: false, serials: vec![], message: "Fastboot was not found. Install Android Platform Tools to detect Fastboot devices.".into() },
+    }
+}
+
+/// Reboots an authorised Android device to a selected standard mode.
+/// This does not unlock the bootloader, erase data, flash images, or modify partitions.
+pub fn reboot_android_device(serial: &str, target: &str, confirmed: bool) -> Result<String, String> {
+    if !confirmed { return Err("Explicit confirmation is required.".into()); }
+    if serial.trim().is_empty() { return Err("A connected device is required.".into()); }
+    let args: &[&str] = match target {
+        "system" => &["-s", serial, "reboot"],
+        "recovery" => &["-s", serial, "reboot", "recovery"],
+        "bootloader" => &["-s", serial, "reboot", "bootloader"],
+        _ => return Err("Unsupported reboot target. Choose system, recovery, or bootloader.".into()),
+    };
+    let output = command_hidden(adb_executable()).args(args).output()
+        .map_err(|error| format!("Could not start ADB: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(format!("Reboot command sent to {serial}. The device may disconnect while entering {target} mode."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

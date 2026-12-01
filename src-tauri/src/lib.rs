@@ -1,6 +1,6 @@
 mod adb;
 
-use adb::{disable_user_package, restore_user_package, get_device_health, list_devices, list_installed_apps, open_app_settings, set_adb_path, AppInventory, DeviceHealth, DeviceScan, PackageOperation};
+use adb::{disable_user_package, restore_user_package, get_device_health, list_devices, list_installed_apps, open_app_settings, set_adb_path, AppInventory, DeviceHealth, DeviceScan, PackageOperation, FastbootScan, list_fastboot_devices, reboot_android_device};
 
 #[tauri::command]
 fn configure_adb_path(path: Option<String>) -> Result<String, String> {
@@ -37,6 +37,17 @@ fn restore_android_user_package(serial: String, package_name: String, confirmed:
     restore_user_package(&serial, &package_name, confirmed)
 }
 
+
+#[tauri::command]
+fn list_fastboot_android_devices() -> FastbootScan {
+    list_fastboot_devices()
+}
+
+#[tauri::command]
+fn reboot_android_device_mode(serial: String, target: String, confirmed: bool) -> Result<String, String> {
+    reboot_android_device(&serial, &target, confirmed)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -47,7 +58,9 @@ pub fn run() {
             get_android_device_health,
             open_android_app_settings,
             disable_android_user_package,
-            restore_android_user_package
+            restore_android_user_package,
+            list_fastboot_android_devices,
+            reboot_android_device_mode
         ])
         .run(tauri::generate_context!())
         .expect("error while running MIFASK Android Cleaner");

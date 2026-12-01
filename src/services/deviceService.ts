@@ -32,3 +32,11 @@ export async function disableAndroidUserPackage(serial: string, packageName: str
 export async function restoreAndroidUserPackage(serial: string, packageName: string): Promise<PackageOperation> {
   return invoke<PackageOperation>('restore_android_user_package', { serial, packageName, confirmed: true });
 }
+
+export type FastbootScan = { available: boolean; serials: string[]; message: string };
+export async function scanFastbootDevices(): Promise<FastbootScan> {
+  return invoke<FastbootScan>('list_fastboot_android_devices');
+}
+export async function rebootAndroidDevice(serial: string, target: 'system' | 'recovery' | 'bootloader'): Promise<string> {
+  return invoke<string>('reboot_android_device_mode', { serial, target, confirmed: true });
+}
