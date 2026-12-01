@@ -164,3 +164,9 @@
 .app-select-cell{display:flex;align-items:flex-start;gap:8px}
 .app-select-cell input{margin-top:3px;accent-color:var(--cyan)}
 .app-select-cell span{display:grid;gap:4px;min-width:0}
+
+.diagnostic-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:16px 0}
+.diagnostic-grid article{display:grid;gap:8px;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2)}
+.diagnostic-grid b{font-size:12px;color:var(--muted)}
+.diagnostic-grid strong{font-size:19px;color:var(--text)}
+.diagnostic-grid small{font-size:10px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
