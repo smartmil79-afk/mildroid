@@ -101,6 +101,10 @@ function App() {
     window.location.reload();
   }, []);
 
+  const recordActivity = useCallback((action: string, detail: string, status: ActivityEntry['status'] = 'success') => {
+    setActivity(previous => [{ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, timestamp: Date.now(), action, detail, status }, ...previous].slice(0, 100));
+  }, []);
+
   const runMaintenanceCheck = useCallback(async () => {
     if (maintenanceBusy) return;
     setMaintenanceBusy(true);
@@ -130,10 +134,6 @@ function App() {
       recordActivity('Maintenance check failed', message, 'warning');
     } finally { setMaintenanceBusy(false); }
   }, [maintenanceBusy, selectedSerial, maintenanceIntervalDays, recordActivity]);
-
-  const recordActivity = useCallback((action: string, detail: string, status: ActivityEntry['status'] = 'success') => {
-    setActivity(previous => [{ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, timestamp: Date.now(), action, detail, status }, ...previous].slice(0, 100));
-  }, []);
   const backupInputRef = useRef<HTMLInputElement>(null);
   const [backupMessage, setBackupMessage] = useState('');
   const [backupIntegrity, setBackupIntegrity] = useState('');
