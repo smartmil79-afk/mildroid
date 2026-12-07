@@ -26,4 +26,7 @@ For a hosted dashboard, set MIFASK_WEB_ORIGIN to its exact HTTPS origin before s
 - Does not upload device identifiers or diagnostics to a cloud service.
 - Do not expose this port through a router, firewall, tunnel, reverse proxy or public network.
 
+## Validation status
+The repository's Web edition CI workflow is configured to run the TypeScript/Vite build and companion syntax check for pull requests targeting either `main` or `feature/mifask-android-suite-web-architecture`. Passing CI does not replace physical-device validation or a full security review.
+
 This preview is not a substitute for a full security review. Pair only with a web origin you control and close the companion when it is not needed.
