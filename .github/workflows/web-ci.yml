@@ -1,17 +1,26 @@
 name: Web edition CI
+
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - feature/mifask-android-suite-web-architecture
     paths:
       - 'apps/web/**'
       - 'apps/agent/**'
       - '.github/workflows/web-ci.yml'
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - feature/mifask-android-suite-web-architecture
     paths:
       - 'apps/web/**'
       - 'apps/agent/**'
       - '.github/workflows/web-ci.yml'
+
+permissions:
+  contents: read
+
 jobs:
   web-build:
     runs-on: ubuntu-latest
